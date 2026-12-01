@@ -5,12 +5,34 @@
 //   TinySynth  读入 MIDI 字节播放（loadMIDI / playMIDI），自带音色、循环、播放进度
 // 所以「播放」= ABC → MIDI → 合成器，不需要预先生成 mp3 存仓库。
 //
-// 数据：MUSICS 每项 { name, abc }。乐谱不在这里画 —— abcjs 的 responsive 要量容器宽度，
+// 数据：MUSICS 每项 { name, date?, slug?, desc?, program?, abc }。
+// date 会拼在标题后面显示成「name (date)」；slug 是标题锚点的 id（缺省从 name 里捏）。
+// 乐谱不在这里画 —— abcjs 的 responsive 要量容器宽度，
 // 而 render() 返回的节点此刻还没挂进文档，统一放到 afterMusic 里渲染。
 
 const MUSICS = [
     {
+        name: 'Secert Library',
+        date: "2026-12-01",
+        slug: 'secret-library',
+        desc: `在 [弹 November](https://t.me/trdthg_group/300) 时用的 open-D 调弦，按照其他曲子的指法弹出来的，感觉听起来还可以，记录一下
+虽然音色叫做 Echo, 但是听起来像钟一样
+        `,
+        program: 102,
+        abc: `X:1
+M:4/4
+L:1/4
+Q:1/4=100
+K:C
+V:1
+^A,/2 C/2 [DB,,]/2 G,/2 F [G,,A,]/2 C/2 F [^A, G,,],
+^A,/2 [C,B,]/2 D/2 G,/2 [F,A,,] G,/2 C/2 [^A, G,,]
+`
+    },
+    {
         name: '小小阴森片段',
+        date: "2026-09-20",
+        slug: 'stardew-creepy',
         desc: '模仿星露谷 overture 的左手和弦随便摁出来的',
         program: 38,
         abc: `X:1
@@ -22,6 +44,8 @@ F, B, D F D =C | F, C E F E C | E, A, C E C A, | E, G, B, D B, G, |`
     },
     {
         name: '生日快乐 😈',
+        date: "2026-09-20",
+        slug: 'birthday',
         desc: '提前祝您生日快乐！',
         program: 97,   // GM 97 = FX 2 (soundtrack)
         abc: `X:1
@@ -42,6 +66,8 @@ const INTRO = `
 - 还有其他的合成器音色
 
 注意：苹果手机播放没声音可能是开了勿扰模式
+
+2026-12-01 这个记谱写和弦好混乱啊，晕
 `;
 
 const CUSTOM_DEFAULT_ABC = `X:1
@@ -174,7 +200,14 @@ function buildProgramSelect(selected) {
     return sel;
 }
 
-function createMusicPlayer({ name, desc, abc, program = 0 }) {
+// 标题锚点：数据里写了 slug 就用（分享链接更干净），没写就从名字里捏一个。
+// 前缀 music- 是为了不跟站内其他 id 撞。
+function musicAnchorId({ name, slug }, index) {
+    const base = slug || name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').toLowerCase();
+    return 'music-' + (base || 'track-' + (index + 1));
+}
+
+function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
     const score = html`<div class="music-score" data-abc=${abc}></div>`;
     const playBtn = html`<button class="music-play" type="button">Play</button>`;
     const sheetBtn = html`<button class="music-sheet" type="button">Sheet</button>`;
@@ -185,10 +218,13 @@ function createMusicPlayer({ name, desc, abc, program = 0 }) {
     const source = html`<pre class="music-source" hidden>${abc}</pre>`;
 
     const node = html`
-        <article class="music-card">
+        <article class="music-card" id=${anchorId}>
             <div class="music-head">
-                <h2 class="music-title">${name}</h2>
-                ${desc && html`<p class="music-desc">${desc}</p>`}
+                <h2 class="music-title">
+                    <a class="music-anchor" href=${'?page=music#' + encodeURIComponent(anchorId)}
+                       title="这首歌的锚点链接">${name}${date && [' ', html`<span class="music-date">(${date})</span>`]}<span class="music-anchor-mark" aria-hidden="true">#</span></a>
+                </h2>
+                ${desc && html`<p class="music-desc">${renderMD(desc)}</p>`}
             </div>
             <div class="music-score-wrap" aria-hidden="true">${score}</div>
             <div class="music-row">
@@ -328,6 +364,19 @@ function renderMusic() {
             <style>
                 /* MUSIC 页局部样式：选择器都限定在 .music-page 下 */
                 .music-page .music-card { margin: 1em 0; }
+                /* 标题锚点：滚过来时给 sticky 导航让位；"#" 平时藏起来，hover / 跳转过来时显示 */
+                .music-page .music-card { scroll-margin-top: 2.6em; }
+                .music-page .music-anchor { color: inherit; text-decoration: none; }
+                /* 日期跟在标题后面，颜色/字重用标题的，只是小一号 */
+                .music-page .music-date { font-size: 0.85em; }
+                .music-page .music-anchor-mark {
+                    margin-left: 0.4em; font-size: 0.78em; color: var(--muted);
+                    opacity: 0; transition: opacity 0.15s;
+                }
+                .music-page .music-card:hover .music-anchor-mark,
+                .music-page .music-anchor:focus-visible .music-anchor-mark,
+                /* router 在滚到锚点时会加 .is-target（pushState 换 hash 时 :target 不更新） */
+                .music-page .music-card.is-target .music-anchor-mark { opacity: 1; }
                 .music-page .music-divider {
                     overflow: hidden; white-space: nowrap; user-select: none;
                     color: var(--muted); opacity: 0.45; line-height: 1;
@@ -383,17 +432,17 @@ function renderMusic() {
     container.querySelector('.music-intro').append(renderMD(INTRO));
 
     const list = container.querySelector('.music-list');
-    for (const item of MUSICS) {
+    MUSICS.forEach((item, i) => {
         list.append(musicDivider());
-        list.append(createMusicPlayer(item).node);
-    }
+        list.append(createMusicPlayer({ ...item, anchorId: musicAnchorId(item, i) }).node);
+    });
 
     // 自定义：重新建一张卡片、就地渲染乐谱（此时节点已挂进文档，能直接量宽度）并播放
     container.querySelector('.music-build').addEventListener('click', () => {
         const input = container.querySelector('.music-input');
         const abc = input.value.trim();
         if (!abc) return;
-        const player = createMusicPlayer({ name: '自定义', abc });
+        const player = createMusicPlayer({ name: '自定义', abc, anchorId: 'music-custom' });
         container.querySelector('.music-custom-slot').replaceChildren(player.node);
         renderScore(player.node.querySelector('.music-score'));
         player.play();
