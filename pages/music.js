@@ -591,12 +591,12 @@ function renderMusic() {
                 .music-page .music-date { font-size: 0.85em; }
                 .music-page .music-anchor-mark {
                     margin-left: 0.4em; font-size: 0.78em; color: var(--muted);
-                    opacity: 0; transition: opacity 0.15s;
+                    opacity: 0.35; transition: opacity 0.15s;
                 }
                 .music-page .music-card:hover .music-anchor-mark,
                 .music-page .music-anchor:focus-visible .music-anchor-mark,
-                /* router 在滚到锚点时会加 .is-target（pushState 换 hash 时 :target 不更新） */
-                .music-page .music-card.is-target .music-anchor-mark { opacity: 1; }
+                /* 平时淡淡地露一个 # 提示可复制；hover 或原生跳过来（:target）时亮起来 */
+                .music-page .music-card:target .music-anchor-mark { opacity: 1; }
                 .music-page .music-divider {
                     overflow: hidden; white-space: nowrap; user-select: none;
                     color: var(--muted); opacity: 0.45; line-height: 1;
