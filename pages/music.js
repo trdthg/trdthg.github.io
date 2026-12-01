@@ -200,6 +200,161 @@ function buildProgramSelect(selected) {
     return sel;
 }
 
+// —— 下载（现场渲染）——
+// 站点不存音频文件：点下载时把这首从头播一遍，同时从合成器输出抓流（录制期间喇叭静音），
+// 拿到 PCM 后再编码。两个编码器都很大，按需从 CDN 加载：
+//   MP3       lamejs（~150KB）
+//   Ogg/Opus  @audio/encode-opus（libopus wasm + 自带 Ogg muxer；Telegram 能直接当语音播放）
+
+const CDN = {
+    lame: 'https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js',
+    opus: 'https://cdn.jsdelivr.net/npm/@audio/encode-opus@1.3.2/+esm',
+};
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let capturing = false;          // 同一时间只允许一个下载任务（合成器只有一个）
+let lamePromise = null;
+let opusPromise = null;
+
+function loadLame() {
+    if (window.lamejs) return Promise.resolve(window.lamejs);
+    if (!lamePromise) {
+        lamePromise = new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = CDN.lame;
+            script.onload = () => resolve(window.lamejs);
+            script.onerror = () => reject(new Error('MP3 编码器加载失败（CDN 不通？）'));
+            document.head.append(script);
+        });
+    }
+    return lamePromise;
+}
+
+function loadOpusEncoder() {
+    if (!opusPromise) {
+        opusPromise = import(CDN.opus).catch(err => { opusPromise = null; throw err; });
+    }
+    return opusPromise;
+}
+
+// 把 player 从头播一遍，录成 webm/opus，再解回单声道 44.1k PCM
+// （lamejs 只认 32/44.1/48k，Opus 编码器内部会再重采样到 48k）
+async function renderPcm(player, onProgress) {
+    const s = ensureSynth();
+
+    // 先把正在播的停下来（淡出，别在静音之前先「啪」一声）
+    if (current) current.stopUI();
+    await new Promise(resolve => withFadeOut(s, () => { s.stopMIDI(); resolve(); }));
+
+    if (!player.midi) player.build();
+    s.loadMIDI(player.midi);
+    player.duration = s.getPlayStatus().maxTick * player.spTick;
+
+    const streamDest = s.actx.createMediaStreamDestination();
+    const chunks = [];
+    let rec = null;
+    s.comp.connect(streamDest);
+    s.comp.disconnect(s.actx.destination);   // 录制期间静音，别在页面上再放一遍
+
+    try {
+        const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? 'audio/webm;codecs=opus'
+            : 'audio/webm';
+        rec = new MediaRecorder(streamDest.stream, { mimeType: mime, audioBitsPerSecond: 128000 });
+        rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+        const stopped = new Promise(resolve => { rec.onstop = resolve; });
+        rec.start(50);
+
+        s.locateMIDI(0);
+        s.playMIDI();
+
+        const t0 = performance.now();
+        await new Promise(resolve => {
+            const timer = setInterval(() => {
+                const st = s.getPlayStatus();
+                if (onProgress) onProgress(st);
+                // 播完（play=false 且已经开播一会儿）或页面被路由切走就收尾
+                if (!player.node.isConnected || (!st.play && performance.now() - t0 > 800)) {
+                    clearInterval(timer);
+                    resolve();
+                }
+            }, 100);
+        });
+        await sleep(400);   // 尾音，别把最后一个和弦掐掉
+        rec.stop();
+        await stopped;
+    } finally {
+        if (rec && rec.state !== 'inactive') rec.stop();
+        s.comp.disconnect(streamDest);
+        s.comp.connect(s.actx.destination);   // 恢复出声
+        s.stopMIDI();
+        loaded = null;   // 下次点播放重新 load，从头开始
+        current = null;
+        player.stopUI();
+    }
+
+    const blob = new Blob(chunks, { type: rec.mimeType });
+    const buf = await s.actx.decodeAudioData(await blob.arrayBuffer());
+
+    const mono = new Float32Array(buf.length);
+    if (buf.numberOfChannels > 1) {
+        const a = buf.getChannelData(0), b = buf.getChannelData(1);
+        for (let i = 0; i < buf.length; i++) mono[i] = (a[i] + b[i]) / 2;
+    } else {
+        mono.set(buf.getChannelData(0));
+    }
+
+    const RATE = 44100;
+    const off = new OfflineAudioContext(1, Math.max(1, Math.round(mono.length * RATE / buf.sampleRate)), RATE);
+    const src = off.createBufferSource();
+    const buf44 = off.createBuffer(1, mono.length, buf.sampleRate);
+    buf44.copyToChannel(mono, 0);
+    src.buffer = buf44;
+    src.connect(off.destination);
+    src.start();
+    return (await off.startRendering()).getChannelData(0);
+}
+
+async function encodeMp3(pcm, sampleRate) {
+    const lame = await loadLame();
+    const enc = new lame.Mp3Encoder(1, sampleRate, 128);
+    const int16 = new Int16Array(pcm.length);
+    for (let i = 0; i < pcm.length; i++) {
+        int16[i] = Math.max(-1, Math.min(1, pcm[i])) * 32767;
+    }
+    const parts = [];
+    for (let i = 0; i < int16.length; i += 1152) {
+        const out = enc.encodeBuffer(int16.subarray(i, i + 1152));
+        if (out.length) parts.push(new Int8Array(out));
+    }
+    const tail = enc.flush();
+    if (tail.length) parts.push(new Int8Array(tail));
+    return new Blob(parts, { type: 'audio/mpeg' });
+}
+
+async function encodeOggOpus(pcm, sampleRate, title) {
+    const { default: oggOpus } = await loadOpusEncoder();
+    const enc = await oggOpus({
+        sampleRate,
+        channels: 1,
+        bitrate: 96,
+        meta: { title, artist: '呼呼大睡' },
+    });
+    const pages = [enc.encode([pcm]), enc.flush()];
+    enc.free();
+    return new Blob(pages, { type: 'audio/ogg' });
+}
+
+function saveBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
 // 标题锚点：数据里写了 slug 就用（分享链接更干净），没写就从名字里捏一个。
 // 前缀 music- 是为了不跟站内其他 id 撞。
 function musicAnchorId({ name, slug }, index) {
@@ -216,6 +371,9 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
     const programSel = buildProgramSelect(program);
     const status = html`<p class="music-status"></p>`;
     const source = html`<pre class="music-source" hidden>${abc}</pre>`;
+    const dlMp3 = html`<button class="music-dl" type="button" title="现场渲染并下载 MP3">MP3</button>`;
+    const dlOpus = html`<button class="music-dl" type="button" title="现场渲染并下载 Ogg/Opus（Telegram 可直接当语音播放）">OPUS</button>`;
+    const dlStatus = html`<span class="music-dl-status"></span>`;
 
     const node = html`
         <article class="music-card" id=${anchorId}>
@@ -230,6 +388,9 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
             <div class="music-row">
                 ${playBtn}
                 ${sheetBtn}
+                ${dlMp3}
+                ${dlOpus}
+                ${dlStatus}
                 ${bar}
                 ${timeEl}
                 ${programSel}
@@ -304,6 +465,7 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
             if (player.program === n) return;
             player.program = n;
             player.midi = null;
+            player.dlCache = null;   // 音色变了，之前录的下载文件作废
             if (current !== player) return;   // 没在播：下次 play() 自然用新音色
             const tick = synth.getPlayStatus().curTick;
             withFadeOut(synth, () => {
@@ -341,9 +503,64 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
     };
 
     playBtn.addEventListener('click', () => {
+        if (capturing) return;   // 正在录制，别插一脚
         if (current === player) player.pause();
         else player.play();
     });
+
+    // 下载：录一遍 → 转码 → 触发浏览器下载
+    // 缓存：同一份「音色 + 谱子」录过一次就不再录，第二次点另一个格式只做编码（很快）
+    async function download(format) {
+        if (capturing) return;
+        const btn = format === 'mp3' ? dlMp3 : dlOpus;
+        const key = player.program + '|' + abc;
+        const cached = player.dlCache && player.dlCache.key === key ? player.dlCache[format] : null;
+        if (cached) {
+            saveBlob(cached, downloadName(format));
+            return;
+        }
+
+        capturing = true;
+        btn.disabled = true;
+        const label = btn.textContent;
+        try {
+            const one = player.dlCache && player.dlCache.key === key ? player.dlCache.pcm : null;
+            const pcm = one || await renderPcm(player, st => {
+                const done = st.curTick * player.spTick;
+                btn.textContent = `录制 ${done.toFixed(1)}s`;
+                dlStatus.textContent = player.duration
+                    ? `录制中 ${done.toFixed(1)} / ${player.duration.toFixed(1)}s`
+                    : `录制中 ${done.toFixed(1)}s`;
+            });
+
+            dlStatus.textContent = '编码中…';
+            const title = `${name}${date ? ' (' + date + ')' : ''}`;
+            const blob = format === 'mp3'
+                ? await encodeMp3(pcm, 44100)
+                : await encodeOggOpus(pcm, 44100, title);
+
+            player.dlCache = Object.assign(player.dlCache && player.dlCache.key === key ? player.dlCache : {}, { key, pcm });
+            player.dlCache[format] = blob;
+
+            saveBlob(blob, downloadName(format));
+            dlStatus.textContent = '已下载';
+            setTimeout(() => { if (dlStatus.textContent === '已下载') dlStatus.textContent = ''; }, 2000);
+        } catch (err) {
+            dlStatus.textContent = `下载失败：${err.message}`;
+        } finally {
+            btn.disabled = false;
+            btn.textContent = label;
+            capturing = false;
+        }
+    }
+
+    function downloadName(format) {
+        const base = (anchorId || 'music').replace(/^music-/, '');
+        return `${base}.${format === 'mp3' ? 'mp3' : 'ogg'}`;
+    }
+
+    dlMp3.addEventListener('click', () => download('mp3'));
+    dlOpus.addEventListener('click', () => download('ogg'));
 
     programSel.addEventListener('change', () => player.setProgram(Number(programSel.value)));
 
@@ -400,6 +617,11 @@ function renderMusic() {
                     font-variant-numeric: tabular-nums; font-size: 0.85em; opacity: 0.7;
                 }
                 .music-page .music-status { margin: 0.5em 0 0; color: #b55454; font-size: 0.9em; }
+                /* 下载按钮跟 Play/Sheet 同款；录制时压暗一点 */
+                .music-page .music-dl:disabled { opacity: 0.6; cursor: default; }
+                .music-page .music-dl-status {
+                    font-size: 0.82em; color: var(--muted); font-variant-numeric: tabular-nums;
+                }
                 .music-page .music-status:empty { display: none; }
                 /* ABC 源码：点 sheet 按钮才显示 */
                 .music-page .music-source { margin: 0.7em 0 0; }
