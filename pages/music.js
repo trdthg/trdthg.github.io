@@ -339,7 +339,10 @@ async function encodeOggOpus(pcm, sampleRate, title) {
         sampleRate,
         channels: 1,
         bitrate: 96,
-        meta: { title, artist: '呼呼大睡' },
+        // 只写 TITLE：Telegram 的音频条是「ARTIST - TITLE」顺序，写了 artist 就会变成
+        // 「呼呼大睡 - 曲名」。想要「曲名 - 作者」只能把两个字段对调（语义会反，别的播放器会读错），
+        // 所以这里干脆只留曲名，让标题排在最前面。
+        meta: { title },
     });
     const pages = [enc.encode([pcm]), enc.flush()];
     enc.free();
