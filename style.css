@@ -148,6 +148,9 @@ pre code.hljs {
     /* 矮一点的那项（比如 16:9 的视频）垂直居中，不贴在顶上 */
     gap: 8px;
     overflow-x: auto;
+    /* 只允许横滑：overflow-x: auto 会把 overflow-y 算成 auto，
+       万一有 1px 的取整溢出，右侧就会多出一根竖向滚动条 */
+    overflow-y: hidden;
     overscroll-behavior-x: contain;
     /* 滑到头不要触发浏览器的返回手势 */
     scrollbar-width: none;
@@ -159,6 +162,58 @@ pre code.hljs {
 #content .strip::-webkit-scrollbar {
     display: none;
     /* Chrome / Safari / Edge */
+}
+
+/* Markdown 里「独占一段」的图片：alt 当图注（见 lib/render-md.js 的 renderFigures）。
+   宽度跟着图走而不是跟着正文走，所以 figcaption 的换行位置和图上沿对齐；
+   figure 宽 = 图宽（fit-content），所以 text-align: center 是「相对图片居中」 */
+#content .md-figure {
+    width: fit-content;
+    max-width: min(480px, 100%);
+    margin: 1em 0;
+}
+
+#content .md-figure figcaption {
+    /* 跟正文同样的字号和颜色，只保证居中、贴在图下方 */
+    margin-top: 0.35em;
+    text-align: center;
+}
+
+/* Markdown 的图片横排（见 lib/render-md.js 的 renderFigures）：复用上面这套 .strip，
+   只是每项还带图注，所以顶部对齐 —— 按图对齐，而不是按「图＋字」整块居中 */
+#content .md-strip {
+    align-items: flex-start;
+}
+
+/* 相册页的图片自己就是 flex 项（有 flex: 0 0 auto），这里包了一层 <figure>，
+   figure 默认 flex-shrink: 1 会被挤窄，得自己声明 */
+#content .md-strip .md-figure {
+    flex: 0 0 auto;
+    margin: 0;
+}
+
+/* 桌面端（有鼠标）给横滑条一个常驻的细滚动条：手机上「右边漏半张图」就是提示，
+   桌面上不显示根本不知道右边还有图。macOS 上系统默认是覆盖式滚动条（不滚动就看不见），
+   所以用自定义滚动条把它固定住；触屏完全不显示。
+   注意只给 :horizontal：`::-webkit-scrollbar` 是两根轴一起改，竖向也会被强制画出来 */
+@media (hover: hover) and (pointer: fine) {
+    #content .strip {
+        scrollbar-width: thin;
+    }
+
+    #content .strip::-webkit-scrollbar:horizontal {
+        display: block;
+        height: 6px;
+    }
+
+    #content .strip::-webkit-scrollbar-thumb:horizontal {
+        background: var(--border);
+        border-radius: 3px;
+    }
+
+    #content .strip::-webkit-scrollbar-track:horizontal {
+        background: transparent;
+    }
 }
 
 /* 宽的上限（480px）上面的 #content img 已经有了，这里只再加个高度上限 ——

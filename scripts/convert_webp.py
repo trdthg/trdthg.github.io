@@ -32,12 +32,22 @@
     `<名字>-video-poster.webp`，不会覆盖照片；
   - 音频开关：VIDEO_AUDIO_BITRATE = None，或者命令行 --no-audio；mp4 兜底用 --with-mp4。
 
-用法：python scripts/convert_webp.py [路径] [--force] [--no-audio] [--with-mp4]
+相机 RAW → 先解成 TIFF 再走上面的照片流程
+  macOS：sips -s format tiff（ImageIO 的 RAW 管线，带相机色彩描述 + 厂商调色曲线，
+        16-bit，出来最接近相机直出）；
+  其它系统：libraw 的 dcraw_emu（-q 3 AHD -w 相机白平衡 -o 1 sRGB）。
+  dcraw 没有相机 profile、不套厂商曲线，出来发暗发灰、高光偏品红 —— 只当兼容兜底。
+  （ImageMagick 自己解不了 ARW/CR2/NEF，它的 DNG delegate 只认 darktable）
+
+用法：python scripts/convert_webp.py [路径] [--out 目录] [--keep-dirs] [--force] [--no-audio] [--with-mp4]
   路径      只转这个文件/目录，不给就转 raw/ 整个目录（可以给多个）
+  --out DIR 换个输出目录（默认 assets/images/photos/）
+  --keep-dirs 输出按源目录分层（raw/2025-11-27/DSC1.ARW -> photos/2025-11-27/DSC1.webp）
   --force   即使目标文件已存在也重新转换
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,10 +59,13 @@ RAW_DIR = ROOT / "assets" / "images" / "photos" / "raw"
 OUT_DIR = ROOT / "assets" / "images" / "photos"
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".heic", ".avif"}
+# 相机 RAW：ImageMagick 解不了，先过 dcraw_emu（见 decode_raw）
+RAW_EXTENSIONS = {".arw", ".srf", ".sr2", ".cr2", ".cr3", ".nef", ".nrw", ".raf",
+                  ".orf", ".rw2", ".pef", ".srw", ".dng", ".raw", ".3fr", ".x3f"}
 VIDEO_EXTENSIONS = {".mov", ".mp4", ".m4v", ".avi", ".mkv", ".webm", ".3gp"}
 
 # 照片：1280x720 是上限，> 表示只缩小不放大
-IMAGE_QUALITY = 75
+IMAGE_QUALITY = 92                  # 92 ≈ 视觉无损；100 = 真无损（体积约 4 倍）
 IMAGE_MAX_SIZE = "1280x720>"
 
 # 视频
@@ -85,7 +98,7 @@ def run_text(cmd):
 
 
 def image_info(path):
-    """返回 (尺寸, 帧数)：identify 对动态图会每帧打一行"""
+    """返回 (尺寸，帧数)：identify 对动态图会每帧打一行"""
     frames = run_text(["magick", "identify", "-format", "%wx%h\n", str(path)]).split()
     return (frames[0] if frames else "?"), len(frames)
 
@@ -112,8 +125,51 @@ def ffmpeg(args):
     return None
 
 
+def decode_raw(src, workdir):
+    """把相机 RAW 解成 TIFF，返回 (TIFF 路径，错误信息)
+
+    优先用 macOS 自带的 sips（ImageIO 的 RAW 管线，带相机色彩描述和厂商的调色曲线）；
+    其它系统退回到 libraw 的 dcraw_emu（AHD 去马赛克 + 相机白平衡 + sRGB）。
+    dcraw 的坑：没有相机 profile、不套厂商曲线，出来发暗发灰、高光偏品红。
+    """
+    tiff = Path(workdir) / (src.stem + ".tiff")
+
+    if sys.platform == "darwin" and shutil.which("sips"):
+        result = subprocess.run(["sips", "-s", "format", "tiff", str(src), "--out", str(tiff)],
+                                capture_output=True, text=True,
+                                encoding="utf-8", errors="replace")
+        if tiff.exists():
+            return tiff, None
+        return None, (result.stderr or result.stdout).strip() or "sips 没有产出 TIFF"
+
+    # dcraw_emu 会把输出写在输入文件旁边，在工作目录里建个软链接骗它一下
+    link = Path(workdir) / src.name
+    try:
+        link.symlink_to(src)
+    except OSError as e:
+        return None, f"建软链接失败：{e}"
+    result = subprocess.run(["dcraw_emu", "-T", "-q", "3", "-w", "-o", "1", str(link)],
+                            capture_output=True, text=True,
+                            encoding="utf-8", errors="replace")
+    tiff = Path(workdir) / (src.name + ".tiff")
+    if not tiff.exists():
+        return None, (result.stderr or result.stdout).strip() or "dcraw_emu 没有产出 TIFF"
+    return tiff, None
+
+
 def convert_image(src, dst):
     """转换照片，成功返回 None，失败返回错误信息"""
+    # 相机 RAW 先解成 TIFF，后面一视同仁（解出来的 TIFF 里没有 ICC，跳过装回那步）
+    if src.suffix.lower() in RAW_EXTENSIONS:
+        with tempfile.TemporaryDirectory() as workdir:
+            tiff, err = decode_raw(src, workdir)
+            if err:
+                return err
+            return convert_image_file(tiff, dst)
+    return convert_image_file(src, dst)
+
+
+def convert_image_file(src, dst):
     # -auto-orient / -resize / -strip：摆正、限到 720p、脱敏
     cmd = ["magick", str(src), "-auto-orient", "-resize", IMAGE_MAX_SIZE, "-strip"]
 
@@ -197,21 +253,33 @@ def collect(roots):
                 continue
             seen.add(p)
             ext = p.suffix.lower()
-            if ext in IMAGE_EXTENSIONS:
+            if ext in IMAGE_EXTENSIONS or ext in RAW_EXTENSIONS:
                 images.append(p)
             elif ext in VIDEO_EXTENSIONS:
                 videos.append(p)
     return images, videos
 
 
-def plan(images, videos, with_mp4):
+def out_subdir(src, roots):
+    """--keep-dirs 时按源目录的名字分层（保留 10461127/ 这种日期文件夹），否则拍平"""
+    if not roots:
+        return ""
+    for root in roots:
+        if root.is_dir() and src.is_relative_to(root):
+            rel = Path(root.name) / src.parent.relative_to(root)
+            return rel
+    return ""
+
+
+def plan(images, videos, with_mp4, roots=None, keep_dirs=False):
     """决定每个源文件写到哪些目标文件，返回 [(src, [目标...], is_video)]"""
+    base = lambda p: OUT_DIR / (out_subdir(p, roots) if keep_dirs else "")
     image_stems = {p.stem for p in images}
-    jobs = [(p, [OUT_DIR / (p.stem + ".webp")], False) for p in images]
+    jobs = [(p, [base(p) / (p.stem + ".webp")], False) for p in images]
     for p in videos:
         # 同名照片也在的话（Live Photo），视频让开一位，别把照片盖了
         name = f"{p.stem}-video" if p.stem in image_stems else p.stem
-        targets = [OUT_DIR / f"{name}.webm", OUT_DIR / f"{name}-poster.webp"]
+        targets = [base(p) / f"{name}.webm", base(p) / f"{name}-poster.webp"]
         if with_mp4:
             targets.append(OUT_DIR / f"{name}.mp4")
         jobs.append((p, targets, True))
@@ -219,10 +287,30 @@ def plan(images, videos, with_mp4):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("-")]
-    force = "--force" in sys.argv
-    audio = "--no-audio" not in sys.argv
-    with_mp4 = VIDEO_FALLBACK_MP4 or "--with-mp4" in sys.argv
+    argv = sys.argv[1:]
+    args, out_arg, i = [], None, 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--out":
+            i += 1
+            if i >= len(argv):
+                print("--out 后面要跟一个输出目录")
+                sys.exit(1)
+            out_arg = argv[i]
+        elif a.startswith("--out="):
+            out_arg = a.split("=", 1)[1]
+        elif not a.startswith("-"):
+            args.append(a)
+        i += 1
+
+    force = "--force" in argv
+    keep_dirs = "--keep-dirs" in argv
+    audio = "--no-audio" not in argv
+    with_mp4 = VIDEO_FALLBACK_MP4 or "--with-mp4" in argv
+
+    global OUT_DIR
+    if out_arg:
+        OUT_DIR = Path(out_arg).resolve()
 
     roots = [Path(a).resolve() for a in args] or [RAW_DIR]
     for root in roots:
@@ -237,7 +325,7 @@ def main():
         print(f"没有找到可转换的照片/视频：{'、'.join(str(r) for r in roots)}")
         return
 
-    jobs = plan(images, videos, with_mp4)
+    jobs = plan(images, videos, with_mp4, roots, keep_dirs)
 
     # 不同子目录里的同名文件会互相覆盖，直接报错
     by_dst = {}
@@ -251,7 +339,8 @@ def main():
         print("请把 raw 里的重名文件改个名再跑")
         sys.exit(1)
 
-    print(f"共 {len(images)} 张照片、{len(videos)} 个视频待转换")
+    print(f"共 {len(images)} 张照片、{len(videos)} 个视频待转换 -> {OUT_DIR}"
+          f"{'(保留目录)' if keep_dirs else ''}")
     print(f"  照片 quality={IMAGE_QUALITY} 上限={IMAGE_MAX_SIZE.rstrip('>')}")
     print(f"  视频 AV1 CRF={VIDEO_CRF} preset={VIDEO_PRESET} 上限={VIDEO_MAX_SIZE.rstrip('>')}"
           f" {VIDEO_FPS}fps{'' if with_mp4 else '（不出 mp4）'}\n")
@@ -259,6 +348,7 @@ def main():
     ok, skip, fail = 0, 0, 0
     for src, targets, is_video in jobs:
         dst = targets[0]
+        dst.parent.mkdir(parents=True, exist_ok=True)
         if all(t.exists() for t in targets) and not force:
             print(f"[跳过] {src.name} -> {'、'.join(t.name for t in targets)} 已存在")
             skip += 1
@@ -268,7 +358,7 @@ def main():
             # AV1 preset2 大概要 2.4 倍视频时长，先吱一声，别让人以为卡死了
             secs = float(probe(src, "format=duration") or 0)
             print(f"[转码] {src.name}（{secs:.1f}s，约 {secs * 2.4:.0f} 秒）-> "
-                  f"{'、'.join(t.name for t in targets)} …", flush=True)
+                  f"{','.join(t.name for t in targets)} …", flush=True)
 
         try:
             if is_video:
@@ -280,7 +370,12 @@ def main():
             else:
                 err = convert_image(src, dst)
         except FileNotFoundError as e:
-            tool = "ffmpeg" if is_video else "magick"
+            if is_video:
+                tool = "ffmpeg"
+            elif src.suffix.lower() in RAW_EXTENSIONS:
+                tool = "sips（macOS 自带）或 dcraw_emu（brew install libraw）"
+            else:
+                tool = "magick"
             print(f"错误：未找到 {tool} 命令（{e.filename}），请确认已安装并加入 PATH")
             sys.exit(1)
 
