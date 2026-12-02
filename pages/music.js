@@ -81,11 +81,12 @@ C D E F | G A B c |`;
 // ABC 源码挂在 data-abc 上，afterMusic 只要扫 .music-score 就行，不用回传控制器。
 // 标题由外层 <h2> 负责，所以 ABC 里不写 T:，渲染时也用 ariaLabel:'' 让 abcjs 别插 <title>。
 
+// 画谱。同一个容器可以重复调用（编辑后重画）：先清空再让 abcjs 画进去
 function renderScore(el) {
-    if (!el || !el.isConnected || el.dataset.rendered) return;
+    if (!el || !el.isConnected) return;
+    el.replaceChildren();
     try {
         ABCJS.renderAbc(el, el.dataset.abc, { responsive: 'resize', ariaLabel: '' });
-        el.dataset.rendered = '1';
     } catch (err) {
         el.textContent = `乐谱渲染失败：${err.message}`;
     }
@@ -373,10 +374,19 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
     const timeEl = html`<span class="music-time">00:00 / 00:00</span>`;
     const programSel = buildProgramSelect(program);
     const status = html`<p class="music-status"></p>`;
-    const source = html`<pre class="music-source" hidden>${abc}</pre>`;
     const dlMp3 = html`<button class="music-dl" type="button" title="现场渲染并下载 MP3">MP3</button>`;
     const dlOpus = html`<button class="music-dl" type="button" title="现场渲染并下载 Ogg/Opus（Telegram 可直接当语音播放）">OPUS</button>`;
     const dlStatus = html`<span class="music-dl-status"></span>`;
+    const input = html`<textarea class="music-input" spellcheck="false" value=${abc}></textarea>`;
+    const resetBtn = html`<button class="music-reset" type="button">Reset</button>`;
+    const source = html`
+        <div class="music-source" hidden>
+            ${input}
+            <div class="music-row">
+                ${resetBtn}
+                <span class="music-edit-hint">改 ABC 会自动重新画谱</span>
+            </div>
+        </div>`;
 
     const node = html`
         <article class="music-card" id=${anchorId}>
@@ -402,19 +412,40 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
             ${source}
         </article>`;
 
-    // sheet 按钮：展开 / 收起 ABC 源码
+    // sheet 按钮：展开 / 收起可编辑的 ABC 源码
     sheetBtn.addEventListener('click', () => { source.hidden = !source.hidden; });
+
+    // 改 ABC：防抖 300ms，实时重画谱子；正在播的话按新谱从原位续上
+    let editTimer = null;
+    const applyEdit = () => {
+        const next = input.value.trim();
+        if (!next || next === player.abc) return;
+        player.abc = next;
+        score.dataset.abc = next;
+        renderScore(score);
+        player.reloadIfPlaying();
+    };
+    input.addEventListener('input', () => {
+        clearTimeout(editTimer);
+        editTimer = setTimeout(applyEdit, 300);
+    });
+    resetBtn.addEventListener('click', () => {
+        clearTimeout(editTimer);
+        input.value = abc;   // 回到最初的 ABC
+        applyEdit();
+    });
 
     const player = {
         node,
+        abc,             // 当前 ABC（Sheet 面板里可编辑）
         program,         // GM 音色号（下拉框选的就是它）
         midi: null,      // ABC 转出来的 MIDI 字节（Uint8Array）
         spTick: 0,       // 每 tick 多少秒
         duration: 0,
 
-        // 按当前 program 生成 MIDI 字节（覆盖缓存）
+        // 按当前 abc / program 生成 MIDI 字节（覆盖缓存）
         build() {
-            player.midi = ABCJS.synth.getMidiFile(abc, { midiOutputType: 'binary', program: player.program })[0];
+            player.midi = ABCJS.synth.getMidiFile(player.abc, { midiOutputType: 'binary', program: player.program })[0];
             player.spTick = midiSecondsPerTick(player.midi);
         },
 
@@ -463,13 +494,11 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
             }
         },
 
-        // 换音色：作废缓存；正在播的话淡出 → 按新音色重新生成 → 从原位续上
-        setProgram(n) {
-            if (player.program === n) return;
-            player.program = n;
+        // 谱子/音色变了：作废缓存；正在播的话淡出 → 重新生成 → 从原位续上
+        reloadIfPlaying() {
             player.midi = null;
-            player.dlCache = null;   // 音色变了，之前录的下载文件作废
-            if (current !== player) return;   // 没在播：下次 play() 自然用新音色
+            player.dlCache = null;   // 音色/谱子变了，之前录的下载文件作废
+            if (current !== player) return;   // 没在播：下次 play() 自然用新内容/新音色
             const tick = synth.getPlayStatus().curTick;
             withFadeOut(synth, () => {
                 if (!node.isConnected) return;
@@ -482,10 +511,16 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
                     status.textContent = `Error: ${err.message}`;
                     return;
                 }
-                synth.locateMIDI(tick);   // 回到换音色前的位置
+                synth.locateMIDI(tick);   // 回到改动前的位置
                 synth.playMIDI();
                 player.sync();
             });
+        },
+
+        setProgram(n) {
+            if (player.program === n) return;
+            player.program = n;
+            player.reloadIfPlaying();
         },
 
         // 暂停：淡出后再停，避开 stopMIDI 的硬切爆音
@@ -516,7 +551,7 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
     async function download(format) {
         if (capturing) return;
         const btn = format === 'mp3' ? dlMp3 : dlOpus;
-        const key = player.program + '|' + abc;
+        const key = player.program + '|' + player.abc;
         const cached = player.dlCache && player.dlCache.key === key ? player.dlCache[format] : null;
         if (cached) {
             saveBlob(cached, downloadName(format));
@@ -632,6 +667,7 @@ function renderMusic() {
                    百分比 padding 按「包含块宽度」算，直接给 .music-score 限宽的话它仍按外层宽度预留高度，
                    就会在谱子下面留一大块空白 */
                 .music-page .music-score-wrap { max-width: min(624px, 100%); margin-bottom: 0.8em; }
+                .music-page .music-edit-hint { font-size: 0.8em; opacity: 0.55; }
                 .music-page .music-custom { margin-top: 2.5em; }
                 .music-page .music-input {
                     width: 100%; box-sizing: border-box; min-height: 7.5em; resize: vertical;
@@ -646,7 +682,7 @@ function renderMusic() {
             <section class="music-custom">
                 <h2>自己写一段</h2>
                 <p>用 ABC notation 写，点按钮会重新渲染乐谱并播放。</p>
-                <textarea class="music-input" spellcheck="false" value=${CUSTOM_DEFAULT_ABC}></textarea>
+                <textarea class="music-input music-custom-input" spellcheck="false" value=${CUSTOM_DEFAULT_ABC}></textarea>
                 <div class="music-row">
                     <button class="music-build" type="button">渲染并播放</button>
                 </div>
@@ -664,7 +700,7 @@ function renderMusic() {
 
     // 自定义：重新建一张卡片、就地渲染乐谱（此时节点已挂进文档，能直接量宽度）并播放
     container.querySelector('.music-build').addEventListener('click', () => {
-        const input = container.querySelector('.music-input');
+        const input = container.querySelector('.music-custom-input');
         const abc = input.value.trim();
         if (!abc) return;
         const player = createMusicPlayer({ name: '自定义', abc, anchorId: 'music-custom' });
