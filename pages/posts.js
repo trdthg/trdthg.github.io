@@ -249,7 +249,10 @@ _探路_
 7 点多左右就上去了，9 点多下山
 山顶有 10 级大风，温度只有 5 度，蹲了一个多小时，吹死我了
 
-! 图片待补充！
+![唯一一个还算比较好的](assets/images/guilin/star1.jpg)
+![勉强能看](assets/images/guilin/star2.jpg)
+![也还行](assets/images/guilin/star3.jpg)
+![就那样](assets/images/guilin/star4.jpg)
 
 ![另外感谢香蕉承担了支架的功能](assets/images/guilin/IMG_1841.webp)
 
