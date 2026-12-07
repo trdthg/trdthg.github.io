@@ -11,6 +11,11 @@ const TOYS = [
         render: renderToyAsciiArt
     },
     {
+        id: 'zine',
+        title: '8-keta 小册子编辑器',
+        render: renderToyZine
+    },
+    {
         link: "https://github.com/trdthg/khinsiderTV",
         desc: "khinsider 网站的全平台客户端",
     },

@@ -10,7 +10,7 @@ router.js           路由：URL query → 页面组件，并负责站内导航
 style.css
 lib/                通用工具（htm 的 h 函数、Markdown 渲染、代码块复制…）
 pages/              页面组件，一个页面一个文件，导出 renderXxx() / afterXxx()
-pages/toys/         小玩具，一个文件一个 toy
+pages/toys/         小玩具，一个文件一个 toy（也可以是一个独立应用目录，见「TOY」一节）
 pages/games/        Odin 游戏工程（构建产物 build/ 不入库，见下）
 trans/              旧博客的 Markdown 原文（长文按需 fetch）
 scripts/            零散脚本（相册图片转 webp 等）
@@ -69,6 +69,19 @@ scripts/            零散脚本（相册图片转 webp 等）
 新增一个页面：`pages/<名字>.js` 里写 `render<名字>()`（返回 `html\`\`` 节点）+ 可选的 `after<名字>(content, route)`，
 在 `index.html` 加 `<script>`，然后在 `router.js` 的 `PAGES` 里加一行
 （导航文字、详情页子参数名、render / title / after 都在这张表里）。
+
+## TOY
+
+toy 有两种挂法：
+
+1. **普通 toy**：`pages/toys/<id>.js` 导出 `renderToyXxx()`，用 `html\`\`` 产出 DOM（局部样式
+   都写在 `.toy-page` 下面），然后在 `pages/toy.js` 的 `TOYS` 里加一行 `{ id, title, desc, render }`，
+   并在 `index.html` / `404.html` 里加 `<script>`。
+2. **自带一套 UI 的独立应用**（不跟 SPA 共用 CSS、app 式全屏布局、要自己的指针/键盘事件，
+   比如图片编辑器）：做成 `pages/toys/<id>/` 下的普通静态页（自己带 CSS/JS，不进 SPA 路由），
+   toy 的 render 只写介绍 + 一个 `target="_blank"` 的入口链接，**不嵌 iframe**（省得两套滚动/
+   快捷键/焦点互相打架）。参考 `pages/toys/zine.js` + `pages/toys/zine/editor.html`
+   （8-keta 小册子编辑器，同目录还有个它自己的 `log.json`，只被这个 app 读）。
 
 ## 游戏（Odin + raylib → WebAssembly）
 
