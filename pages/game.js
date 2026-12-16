@@ -7,7 +7,7 @@
 //
 // 游戏本体的源码在 pages/games/<id>/，这个文件只管「站点侧怎么列出来、怎么打开」。
 // 模态用原生 <dialog>：ESC 关闭、焦点陷阱、::backdrop 都是白送的；
-// 只有「点背景关闭」要自己判断（见 afterGame）。
+// 只有「点背景关闭」要自己判断（见 mountGame）。
 
 const GAMES = [
     {
@@ -64,7 +64,7 @@ const GAMES = [
     }
 ];
 
-function renderGameList() {
+function renderGameList(route, { href }) {
     return html`
         <h1>IT's GAMING TIME NOW!</h1>
         <p>一些小游戏，都是 Odin 编译成 WebAssembly 跑在浏览器里的。</p>
@@ -74,7 +74,7 @@ function renderGameList() {
                 // 有 page 才能打开；没有的（还没做）渲染成不带 href 的 <a>：
                 // 不可点、不进 tab 顺序，router 也只拦截 a[href]，样式见 style.css
                 const title = game.page
-                    ? html`<a href=${'?page=game&game=' + encodeURIComponent(game.id)}>${game.title}</a>`
+                    ? html`<a href=${href({ page: 'game', game: game.id })}>${game.title}</a>`
                     : html`<a title="还没做">${game.title}</a>`;
                 // 「更多」只在有 more 时出现，默认收起；on* 的值必须是函数（见 lib/html.js）
                 const more = game.more && html`<div class="game-more" hidden>${renderMD(game.more)}</div>`;
@@ -139,7 +139,7 @@ function openGame(game) {
 
 // router 的 after 钩子（见 router.js）：
 // 挂载完成后绑定模态事件，并支持直接访问 /game/<id> 自动打开
-function afterGame(content, route) {
+function mountGame({ route, href, replace }) {
     const dialog = document.getElementById('game-dialog');
     if (!dialog) return;
 
@@ -154,7 +154,7 @@ function afterGame(content, route) {
     // 关闭时销毁 iframe（游戏停止运行），并把 URL 还原成列表页
     dialog.addEventListener('close', () => {
         dialog.replaceChildren();
-        if (route.game) history.replaceState(null, '', '/game');
+        if (route.game) replace({ page: 'game' });
     });
 
     const game = GAMES.find(g => g.id === route.game);

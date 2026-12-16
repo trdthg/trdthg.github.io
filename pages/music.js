@@ -8,7 +8,7 @@
 // 数据：MUSICS 每项 { name, date?, slug?, desc?, program?, abc }。
 // date 会拼在标题后面显示成「name (date)」；slug 是标题锚点的 id（缺省从 name 里捏）。
 // 乐谱不在这里画 —— abcjs 的 responsive 要量容器宽度，
-// 而 render() 返回的节点此刻还没挂进文档，统一放到 afterMusic 里渲染。
+// 而 render() 返回的节点此刻还没挂进文档，统一放到 mountMusic 里渲染。
 
 const MUSICS = [
     {
@@ -78,7 +78,7 @@ K:C
 C D E F | G A B c |`;
 
 // —— 乐谱渲染 ——
-// ABC 源码挂在 data-abc 上，afterMusic 只要扫 .music-score 就行，不用回传控制器。
+// ABC 源码挂在 data-abc 上，mountMusic 只要扫 .music-score 就行，不用回传控制器。
 // 标题由外层 <h2> 负责，所以 ABC 里不写 T:，渲染时也用 ariaLabel:'' 让 abcjs 别插 <title>。
 
 // 画谱。同一个容器可以重复调用（编辑后重画）：先清空再让 abcjs 画进去
@@ -92,8 +92,15 @@ function renderScore(el) {
     }
 }
 
-function afterMusic(content) {
+function mountMusic({ content, scope }) {
     content.querySelectorAll('.music-score').forEach(renderScore);
+    // 离开 MUSIC 页：立刻停掉音频和进度轮询（以前是靠 sync() 发现节点断了才停）
+    scope.effect(() => () => {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        if (synth) { try { synth.stopMIDI(); } catch (err) { console.error(err); } }
+        loaded = null;
+        current = null;
+    });
 }
 
 // —— 播放 ——
@@ -366,7 +373,7 @@ function musicAnchorId({ name, slug }, index) {
     return 'music-' + (base || 'track-' + (index + 1));
 }
 
-function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
+function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId, href }) {
     const score = html`<div class="music-score" data-abc=${abc}></div>`;
     const playBtn = html`<button class="music-play" type="button">Play</button>`;
     const sheetBtn = html`<button class="music-sheet" type="button">Sheet</button>`;
@@ -392,7 +399,7 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
         <article class="music-card" id=${anchorId}>
             <div class="music-head">
                 <h2 class="music-title">
-                    <a class="music-anchor" href=${'?page=music#' + encodeURIComponent(anchorId)}
+                    <a class="music-anchor" href=${href({ page: 'music' }) + '#' + encodeURIComponent(anchorId)}
                        title="这首歌的锚点链接">${name}${date && [' ', html`<span class="music-date">(${date})</span>`]}<span class="music-anchor-mark" aria-hidden="true">#</span></a>
                 </h2>
                 ${desc && html`<p class="music-desc">${renderMD(desc)}</p>`}
@@ -613,7 +620,7 @@ function createMusicPlayer({ name, date, desc, abc, program = 0, anchorId }) {
     return player;
 }
 
-function renderMusic() {
+function renderMusic(route, { href }) {
     const container = html`
         <div class="music-page">
             <style>
@@ -695,7 +702,7 @@ function renderMusic() {
     const list = container.querySelector('.music-list');
     MUSICS.forEach((item, i) => {
         list.append(musicDivider());
-        list.append(createMusicPlayer({ ...item, anchorId: musicAnchorId(item, i) }).node);
+        list.append(createMusicPlayer({ ...item, anchorId: musicAnchorId(item, i), href }).node);
     });
 
     // 自定义：重新建一张卡片、就地渲染乐谱（此时节点已挂进文档，能直接量宽度）并播放
@@ -703,7 +710,7 @@ function renderMusic() {
         const input = container.querySelector('.music-custom-input');
         const abc = input.value.trim();
         if (!abc) return;
-        const player = createMusicPlayer({ name: '自定义', abc, anchorId: 'music-custom' });
+        const player = createMusicPlayer({ name: '自定义', abc, anchorId: 'music-custom', href });
         container.querySelector('.music-custom-slot').replaceChildren(player.node);
         renderScore(player.node.querySelector('.music-score'));
         player.play();

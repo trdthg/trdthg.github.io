@@ -30,3 +30,6 @@ assets/images/photos/raw/
 # 这个文件，所以 gh-page.yml 会在发布前把下面这行删掉，否则刚编出来的 build/web/ 发不出去。
 # （CI 只跑 `make web`，不存在 build/desktop/ 可执行文件，整条删掉是安全的）
 /**/build/
+
+# ---------- AI 临时文件 ----------
+.tmp

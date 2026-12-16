@@ -52,7 +52,7 @@ function toyLabel(t) {
 const findToy = route => route.toy ? TOYS.find(t => t.id === route.toy) : undefined;
 // TOY 页入口：URL 指向哪个 toy 就渲染哪个，没实现（或没这个 id）就渲染列表。
 // 「挑哪个 toy」是 toy 自己的事，router 里不用知道 TOYS 长什么样
-function renderToyList(route = {}) {
+function renderToyList(route = {}, { href }) {
     const toy = findToy(route);
     if (toy?.render) return toy.render();
 
@@ -65,7 +65,7 @@ function renderToyList(route = {}) {
                 <p>${t.link
                     ? html`<a href=${t.link}>${toyLabel(t)}</a>`
                     : t.render
-                        ? html`<a href=${'?page=toy&toy=' + encodeURIComponent(t.id)}>${toyLabel(t)}</a>`
+                        ? html`<a href=${href({ page: 'toy', toy: t.id })}>${toyLabel(t)}</a>`
                         : toyLabel(t)}${t.desc && html` — ${t.desc}`}</p>
             `)}
         </div>

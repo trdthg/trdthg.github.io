@@ -580,7 +580,7 @@ async function renderPosts(route) {
 }
 
 // 渲染后的副作用：语法高亮、异步加载长文、注入 giscus
-function afterPosts(content) {
+function mountPosts({ content }) {
     if (currentEntry) {
         // 藏起来的草稿：正文压根不加载（file 的也不 fetch）
         if (isHidden(currentEntry)) return;
