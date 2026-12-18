@@ -1,0 +1,1330 @@
+<!DOCTYPE html>
+<!--
+  8-keta 小册子编辑器（独立应用页，TOY 页只给链接、不嵌 iframe）
+  源文件：本地工具仓库 A4-8-keta/editor.html —— 改逻辑请改那边，然后把这份拷过来。
+  这个页面自带全部 CSS/JS，不依赖博客的 style.css / htm，也不进 SPA 路由。
+  日志数据在旁边的 log.json（同目录，相对路径 log.json）。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A4 八格小册子编辑器</title>
+<style>
+  :root{
+    --bg:#131315; --bg2:#1b1b1f; --bg3:#232329; --line:#33333b;
+    --ink:#ececf1; --dim:#8b8b98; --accent:#ffd447; --accent2:#ff7a45;
+    --cut:#e5372b; --ok:#79d97c;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg); color:var(--ink); overflow:hidden;
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft Yahei",sans-serif;}
+  #app{display:grid; height:100%; grid-template-columns:214px minmax(0,1fr) 262px;
+    grid-template-rows:52px minmax(0,1fr);}
+  header{grid-column:1/4; display:flex; align-items:center; gap:12px; padding:0 14px;
+    white-space:nowrap; overflow-x:auto;
+    background:var(--bg2); border-bottom:1px solid var(--line);}
+  header h1{font-size:13px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; margin:0}
+  .back{color:var(--dim); text-decoration:none; font-size:12px; white-space:nowrap}
+  .back:hover{color:var(--accent)}
+  #count{color:var(--accent); font-variant-numeric:tabular-nums}
+  #count.full{color:var(--ok)}
+  .spacer{flex:1}
+  .tgl{display:flex; align-items:center; gap:6px; color:var(--dim); cursor:pointer; user-select:none}
+  .tgl input{accent-color:var(--accent)}
+  .btn{background:var(--bg3); color:var(--ink); border:1px solid var(--line); padding:7px 11px;
+    font-size:12px; cursor:pointer; font-family:inherit;}
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.primary{background:var(--accent); color:#1a1a1a; border-color:var(--accent); font-weight:700}
+  .btn.primary:hover{background:#ffe57a; color:#1a1a1a}
+  .btn.accent{border-color:var(--accent2); color:var(--accent2)}
+  .btn.accent:hover{background:var(--accent2); color:#1a1a1a}
+  .btn:disabled{opacity:.35; cursor:not-allowed}
+  aside{background:var(--bg2); overflow-y:auto; padding:12px}
+  #tray{grid-column:1; grid-row:2; border-right:1px solid var(--line)}
+  #props{grid-column:3; grid-row:2; border-left:1px solid var(--line)}
+  main{grid-row:2; grid-column:2; display:flex; flex-direction:column; min-width:0; min-height:0;
+    background:#0e0e10; overflow:hidden}
+  #stage{flex:1; position:relative; min-height:0; padding:14px; display:grid; place-items:center}
+  canvas#board{background:#fff; box-shadow:0 0 0 1px #000, 8px 8px 0 rgba(255,122,69,.18); touch-action:none; cursor:default}
+  #strip{flex:none; display:flex; gap:6px; padding:8px 12px 12px; overflow-x:auto;
+    border-top:1px solid var(--line); background:var(--bg2);}
+  #strip .pg{flex:none; text-align:center; color:var(--dim); font-size:11px; line-height:1.3}
+  #strip .pg canvas{display:block; background:#fff; border:1px solid #000; margin-bottom:3px}
+  .sect{margin:0 0 10px; color:var(--dim); font-size:11px; letter-spacing:.08em; text-transform:uppercase}
+  .drop{border:1px dashed var(--line); padding:14px; text-align:center; color:var(--dim);
+    cursor:pointer; margin-bottom:10px; line-height:1.7;}
+  .drop.hot{border-color:var(--accent); color:var(--accent)}
+  .thumb{display:flex; gap:8px; align-items:center; padding:5px; margin-bottom:5px; background:var(--bg3);
+    border:1px solid var(--line); cursor:pointer;}
+  .thumb.sel{border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent)}
+  .thumb img{width:40px; height:40px; object-fit:cover; background:#000; flex:none}
+  .thumb .nm{flex:1; min-width:0; font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .thumb .rm{flex:none; color:var(--dim); padding:0 4px; cursor:pointer}
+  .thumb .rm:hover{color:var(--accent2)}
+  .row{display:flex; align-items:center; gap:8px; margin-bottom:10px}
+  .row .lbl{width:44px; flex:none; color:var(--dim); font-size:12px}
+  .seg{display:flex; flex:1; border:1px solid var(--line)}
+  .seg button{flex:1; background:none; border:0; color:var(--dim); padding:6px 3px; cursor:pointer;
+    font:inherit; font-size:12px; white-space:nowrap}
+  .seg button.on{background:var(--accent); color:#1a1a1a; font-weight:700}
+  .seg button:disabled{opacity:.3; cursor:not-allowed}
+  input[type=range]{flex:1; accent-color:var(--accent); min-width:0}
+  .val{width:40px; text-align:right; color:var(--accent); font-variant-numeric:tabular-nums; font-size:12px}
+  #hint{color:var(--dim); font-size:12px; line-height:1.8}
+
+  /* ---- 窄屏：三栏竖排，可滚动 ---- */
+  @media (max-width: 900px) {
+    body{overflow:auto}
+    #app{grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto auto auto;
+      height:auto; min-height:100%}
+    header{grid-column:1; grid-row:1; flex-wrap:wrap; gap:8px; padding:8px 10px; overflow:visible}
+    header h1{font-size:12px}
+    #tray{grid-column:1; grid-row:2; border-right:0; border-bottom:1px solid var(--line); padding:8px}
+    #drop{padding:8px; margin-bottom:8px}
+    #list{display:flex; gap:6px; overflow-x:auto; padding-bottom:2px}
+    .thumb{flex:0 0 auto; margin:0; max-width:158px}
+    main{grid-column:1; grid-row:3; min-height:56vh}
+    #stage{padding:8px}
+    #strip{padding:6px 8px 10px}
+    #props{grid-column:1; grid-row:4; border-left:0; border-top:1px solid var(--line); padding:10px}
+    #preview{padding:8px}
+    .pv-bar{flex-wrap:wrap; gap:6px}
+  }
+  #fields[hidden]{display:none}
+  #pagehint{margin-top:6px; color:var(--dim); font-size:12px; line-height:1.7}
+  /* ---- 日志 ---- */
+  #log{position:fixed; inset:0; z-index:40; display:grid; place-items:center; padding:16px;
+    background:#0b0b0dcc; backdrop-filter:blur(4px)}
+  #log[hidden]{display:none}
+  .log-sheet{width:min(780px,96vw); max-height:min(84vh,820px); display:flex; flex-direction:column;
+    background:var(--bg2); border:1px solid var(--line); box-shadow:14px 14px 0 rgba(255,122,69,.16)}
+  .log-head{display:flex; align-items:center; gap:10px; flex:none; padding:10px 14px;
+    border-bottom:1px solid var(--line); white-space:nowrap; overflow-x:auto}
+  .log-head .sect{margin:0}
+  .log-body{overflow:auto; padding:6px 18px 18px; line-height:1.75; min-height:120px}
+  .log-entry{padding:14px 0; border-bottom:1px solid #2a2a31}
+  .log-entry:last-child{border-bottom:0}
+  .log-entry.is-draft{border-left:2px solid var(--accent); margin-left:-2px; padding-left:12px}
+  .log-meta{display:flex; align-items:center; gap:8px; color:var(--dim); font-size:12px}
+  .log-date{font-variant-numeric:tabular-nums; color:var(--accent); font-weight:700}
+  .log-badge{background:var(--bg3); border:1px solid var(--line); padding:0 5px; font-size:11px; color:var(--dim)}
+  .log-badge.draft{background:#3a3527; border-color:var(--accent); color:var(--accent)}
+  .log-del{margin-left:auto; background:none; border:0; color:var(--dim); cursor:pointer; font:inherit; font-size:12px; padding:0 2px}
+  .log-del:hover{color:var(--accent2)}
+  .log-title{font-weight:700; margin:4px 0 2px; font-size:14px}
+  .log-text{margin:0; white-space:pre-wrap; color:#cfcfd8; font-size:13px}
+  .log-form{flex:none; border-top:1px solid var(--line); padding:10px 14px 14px; display:none;
+    flex-direction:column; gap:8px; background:#15151a}
+  .log-form.on{display:flex}
+  .log-form input,.log-form textarea{background:var(--bg3); border:1px solid var(--line); color:var(--ink);
+    font:inherit; font-size:13px; padding:6px 8px; width:100%}
+  .log-form textarea{resize:vertical; min-height:72px}
+  .log-form .log-form-row{display:flex; gap:8px}
+  .log-form .log-form-row > *{flex:1}
+  .log-empty{color:var(--dim); padding:26px 0; font-size:13px}
+
+  /* ---- 阅读预览 ---- */
+  #preview{position:fixed; inset:0; z-index:30; display:flex; flex-direction:column;
+    gap:10px; padding:14px; background:#0b0b0dcc; backdrop-filter:blur(6px)}
+  #preview[hidden]{display:none}
+  .pv-bar{display:flex; align-items:center; gap:10px; flex:none}
+  .pv-bar .seg{flex:none}
+  .pv-title{font-size:12px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--dim)}
+  #pvStage{flex:1; min-height:0; display:grid; place-items:center}
+  #pvPages{display:flex; gap:3px; background:#17171b; padding:14px; border:1px solid var(--line);
+    box-shadow:10px 10px 0 rgba(255,122,69,.16)}
+  .pv-card{display:flex; flex-direction:column; align-items:center; gap:6px}
+  .pv-cap{font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums}
+  .pv-wrap{position:relative; background:#fff; line-height:0}
+  .pv-wrap canvas{display:block; background:#fff}
+  .pv-rot{position:absolute; right:6px; top:6px; display:flex; gap:3px; opacity:.85; transition:opacity .15s}
+  .pv-wrap:hover .pv-rot,.pv-wrap:focus-within .pv-rot{opacity:1}
+  .pv-rot button{width:36px; height:24px; font:700 9px/1 inherit; cursor:pointer;
+    background:#fffff5; color:#1a1a1a; border:1px solid #0007; padding:0}
+  .pv-rot button:hover{background:var(--accent); border-color:#0009}
+  .pv-blank{display:grid; place-items:center; border:1px dashed #ffffff22; color:#ffffff33;
+    font-size:12px; letter-spacing:.1em}
+  #pvDots{display:flex; gap:6px; justify-content:center; flex:none}
+  #pvDots span{width:8px; height:8px; background:#ffffff33; cursor:pointer}
+  #pvDots span.on{background:var(--accent)}
+  #toast{position:fixed; left:50%; bottom:26px; translate:-50% 0; background:#000d; color:var(--ink);
+    border:1px solid var(--accent); padding:8px 14px; font-size:12px; opacity:0; transition:opacity .2s;
+    pointer-events:none; z-index:20; max-width:70vw}
+  #toast.show{opacity:1}
+  .warn{color:var(--accent2)}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <a class="back" href="/?page=toy&toy=zine" target="_top">← 返回</a>
+    <h1>A4 8-KETA</h1>
+    <span id="count">已占 0 / 8 格</span>
+    <span class="spacer"></span>
+    <label class="tgl"><input type="checkbox" id="tgguides" checked> 折线</label>
+    <label class="tgl" title="模拟黑白打印机：画布、预览、导出 PNG/PDF 都变灰度"><input type="checkbox" id="tggray"> 黑白</label>
+    <label class="tgl" title="上排面板印刷时倒置 180°，这里按印纸真实样子显示"><input type="checkbox" id="tgprint"> 印刷视图</label>
+    <button class="btn" id="btnPdf" title="直接下载 A4 横向 PDF（297×210mm，不经过打印对话框）">导出 PDF</button>
+    <button class="btn" id="btnPng">导出 PNG</button>
+    <button class="btn primary" id="btnJson" title="导出给 make.py 的 layout.json（画质最好）">导出 JSON</button>
+    <button class="btn" id="btnLog" title="按日期记录（草稿存在本机，可导出 JSON 贴回仓库）">日志</button>
+    <button class="btn accent" id="btnPreview">▶ 预览</button>
+  </header>
+
+  <aside id="tray">
+    <div class="sect">图片库</div>
+    <div class="drop" id="drop">拖图到这里 / 点击选择</div>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+    <div id="list"></div>
+  </aside>
+
+  <main>
+    <div id="stage"><canvas id="board"></canvas></div>
+    <div id="strip"></div>
+  </main>
+
+  <aside id="props">
+    <div class="sect">当前选区</div>
+    <div id="hint">
+      点图片库里的图 → 再点一个空框就放上去。<br>
+      也可以直接把图拖到框上。<br><br>
+      <b>「2 格横」= 一张跨页</b>：会自动吸附到对开的两页<br>
+      （p1|p2、p3|p4、p5|p6），封面/封底不能跨页。<br><br>
+      框里的图：拖动＝移动，滚轮＝缩放。<br>
+      方向键微调，Delete 删除。
+    </div>
+    <div id="fields" hidden>
+      <div class="row"><span class="lbl">占位</span>
+        <div class="seg" id="segSpan">
+          <button data-span="1">1 格</button><button data-span="2">2 格</button>
+        </div>
+      </div>
+      <div class="row" id="rowDir"><span class="lbl">方向</span>
+        <div class="seg" id="segDir">
+          <button data-dir="h">横 ↔</button><button data-dir="v">纵 ↕</button>
+        </div>
+      </div>
+      <div class="row"><span class="lbl">显示</span>
+        <div class="seg" id="segRot">
+          <button data-rot="0">0°</button><button data-rot="90">90°</button>
+          <button data-rot="180">180°</button><button data-rot="270">-90°</button>
+        </div>
+      </div>
+      <div class="row"><span class="lbl">填充</span>
+        <div class="seg" id="segFit">
+          <button data-fit="cover">裁满</button><button data-fit="contain">完整</button><button data-fit="fill">拉伸</button>
+        </div>
+      </div>
+      <div class="row"><span class="lbl">缩放</span>
+        <input type="range" id="zoom" min="50" max="400" step="1" value="100">
+        <span class="val" id="zoomVal">100%</span>
+      </div>
+      <div class="row"><span class="lbl">位置</span>
+        <button class="btn" id="btnCenter" style="flex:1">居中</button>
+      </div>
+      <div class="row"><span class="lbl">层级</span>
+        <button class="btn" id="btnDown" style="flex:1">下移</button>
+        <button class="btn" id="btnUp" style="flex:1">上移</button>
+      </div>
+      <div class="row"><span class="lbl"></span>
+        <button class="btn" id="btnDel" style="flex:1">删除这张图</button>
+      </div>
+      <div id="pagehint"></div>
+    </div>
+  </aside>
+</div>
+<div id="preview" hidden>
+  <div class="pv-bar">
+    <span class="pv-title">阅读预览</span>
+    <div class="seg" id="pvMode" style="width:120px">
+      <button data-mode="spread">跨页</button><button data-mode="single">单页</button>
+    </div>
+    <button class="btn" id="pvAuto">▶ 自动翻页</button>
+    <span id="pvPage" class="pv-title" style="color:var(--accent)"></span>
+    <span class="pv-title" style="color:#55555f">页面右上角可旋转纠偏</span>
+    <span class="spacer"></span>
+    <button class="btn" id="pvPrev">◀ 上一页</button>
+    <button class="btn" id="pvNext">下一页 ▶</button>
+    <button class="btn" id="pvClose">关闭 Esc</button>
+  </div>
+  <div id="pvStage"><div id="pvPages"></div></div>
+  <div id="pvDots"></div>
+</div>
+<div id="log" hidden>
+  <div class="log-sheet">
+    <div class="log-head">
+      <span class="sect">日志 / LOG</span>
+      <span class="spacer"></span>
+      <button class="btn" id="logAdd">＋ 写一条</button>
+      <button class="btn" id="logCopy" title="把本机草稿复制成 assets/log.json 里的格式">复制草稿 JSON</button>
+      <button class="btn" id="logDownload" title="下载 log.json（内容 = 草稿）">下载 JSON</button>
+      <button class="btn" id="logClose">关闭 Esc</button>
+    </div>
+    <div class="log-body" id="logBody">加载中…</div>
+    <div class="log-form" id="logForm">
+      <div class="log-form-row">
+        <input type="date" id="logDate" />
+        <input type="text" id="logTitle" placeholder="标题（可空）" />
+      </div>
+      <textarea id="logText" placeholder="写点什么…（空行分段）"></textarea>
+      <div class="log-form-row">
+        <button class="btn primary" id="logSave">保存草稿</button>
+        <button class="btn" id="logCancel">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------ *
+ *  版式（和 fanzines.app 一致）：A4 横版 297×210，4 列 × 2 行，
+ *  每格 74.25×105，上排印刷时 180° 倒置，中线中间两列剪开。
+ * ------------------------------------------------------------------ */
+const PW = 74.25, PH = 105, SW = 297, SH = 210;
+
+const CELLS = [
+  { id:'p6', page:7, col:0, row:0 },
+  { id:'p5', page:6, col:1, row:0 },
+  { id:'p4', page:5, col:2, row:0 },
+  { id:'p3', page:4, col:3, row:0 },
+  { id:'back-cover', page:8, col:0, row:1 },
+  { id:'front-cover', page:1, col:1, row:1 },
+  { id:'p1', page:2, col:2, row:1 },
+  { id:'p2', page:3, col:3, row:1 },
+];
+const TITLES = { 'front-cover':'封面', 'back-cover':'封底', p1:'p1', p2:'p2', p3:'p3', p4:'p4', p5:'p5', p6:'p6' };
+const GROUPS = { 'p1|p2':'spread-1', 'p3|p4':'spread-2', 'p5|p6':'spread-3' };
+
+const cellAt = (c, r) => CELLS.find(x => x.col === c && x.row === r);
+const cellId = (c, r) => { const x = cellAt(c, r); return x ? x.id : null; };
+const cellName = (c, r) => { const x = cellAt(c, r); return x ? `第${x.page}页 · ${TITLES[x.id]}` : ''; };
+
+/* ------------------------------------------------------------------ *
+ *  状态
+ * ------------------------------------------------------------------ */
+const state = { images: [], items: [], sel: null, armed: null, z: 0, seq: 0, imgSeq: 0 };
+let printView = false;
+let guides = true;
+let gray = false;          // 黑白（灰度）模拟：画布 / 预览 / 导出统一生效
+
+const board = document.getElementById('board');
+const ctx = board.getContext('2d');
+const stage = document.getElementById('stage');
+const view = { scale: 1 };
+
+/* ------------------------------------------------------------------ *
+ *  几何
+ * ------------------------------------------------------------------ */
+/* 位置用「阅读列」记：上排印纸上 180° 倒置，所以阅读列 = 3 - 印纸列（自己对合） */
+const flip = (col, row) => (row === 0 ? 3 - col : col);
+
+/** 以阅读列查找它所属的对开组（p1|p2 之类），找不到返回 null */
+function resolvePair(col, row) {
+  const myId = cellId(flip(col, row), row);
+  for (const key of Object.keys(GROUPS)) {
+    const [a, b] = key.split('|');
+    if (a !== myId && b !== myId) continue;
+    const A = CELLS.find(x => x.id === a), B = CELLS.find(x => x.id === b);
+    return { col: Math.min(flip(A.col, a === myId ? row : A.row), flip(B.col, B.row)), row: A.row };
+  }
+  return null;
+}
+
+/** 这张图实际占掉的印纸格（冲突检测用） */
+function sheetCells(it) {
+  if (it.span === 2 && it.dir === 'v') return [[it.col, 0], [it.col, 1]];
+  const a = flip(it.col, it.row);
+  if (it.span === 1) return [[a, it.row]];
+  return [[a, it.row], [a + (it.row === 0 ? -1 : 1), it.row]];
+}
+/** 阅读坐标（上排不倒置时看到的位置） */
+function readRect(it) {
+  const w = (it.span === 2 && it.dir === 'h') ? 2 * PW : PW;
+  const h = (it.span === 2 && it.dir === 'v') ? 2 * PH : PH;
+  return { x: it.col * PW, y: it.row * PH, w, h };
+}
+/** 印纸坐标（真正印出来的位置） */
+function sheetRect(it) {
+  if (it.span === 2 && it.dir === 'v') return { x: it.col * PW, y: 0, w: PW, h: 2 * PH };
+  const w = (it.span === 2 && it.dir === 'h') ? 2 * PW : PW;
+  const a = flip(it.col, it.row);
+  const x = (it.span === 2 && it.dir === 'h') ? Math.min(a, a + (it.row === 0 ? -1 : 1)) * PW : a * PW;
+  return { x, y: it.row * PH, w, h: PH };
+}
+function dispRect(it) { return printView ? sheetRect(it) : readRect(it); }
+/** col 是印纸列 */
+function cellDispRect(col, row) {
+  return { x: (printView ? col : flip(col, row)) * PW, y: row * PH, w: PW, h: PH };
+}
+/** 当前视图下内容的角度 */
+function contentRot(it) {
+  if (it.span === 2 && it.dir === 'v') return it.rot;          // 跨折缝：方向照字面
+  return printView ? ((it.row === 0 ? 180 : 0) + it.rot) % 360 : it.rot;
+}
+
+/* ------------------------------------------------------------------ *
+ *  画
+ * ------------------------------------------------------------------ */
+function drawItemTo(g, it, framed) {
+  const img = it.image.bmp;
+  if (!img) return;
+  const r = framed ? dispRect(it) : sheetRect(it);     // framed=false → 一律按印纸
+  const rot = framed ? contentRot(it) : printRot(it);
+  const bx = (rot % 180 === 90) ? r.h : r.w;
+  const by = (rot % 180 === 90) ? r.w : r.h;
+  const iw = img.width, ih = img.height;
+  let dw, dh;
+  if (it.fit === 'fill') { dw = bx * it.zoom; dh = by * it.zoom; }
+  else {
+    const s = (it.fit === 'contain' ? Math.min : Math.max)(bx / iw, by / ih) * it.zoom;
+    dw = iw * s; dh = ih * s;
+  }
+  g.save();
+  g.translate(r.x + r.w / 2, r.y + r.h / 2);
+  g.rotate(rot * Math.PI / 180);
+  g.beginPath(); g.rect(-bx / 2, -by / 2, bx, by); g.clip();
+  if (it.fit === 'contain') { g.fillStyle = '#fff'; g.fillRect(-bx / 2, -by / 2, bx, by); }
+  g.imageSmoothingQuality = 'high';
+  if (gray) g.filter = 'grayscale(1)';
+  g.drawImage(img, -dw / 2 + it.panX, -dh / 2 + it.panY, dw, dh);
+  g.restore();
+}
+/** 印纸上的角度（导出/打印用，与视图无关） */
+function printRot(it) {
+  if (it.span === 2 && it.dir === 'v') return it.rot;
+  return ((it.row === 0 ? 180 : 0) + it.rot) % 360;
+}
+
+function draw() {
+  const pxX = board.width / SW, pxY = board.height / SH;
+  ctx.setTransform(pxX, 0, 0, pxY, 0, 0);
+  ctx.clearRect(0, 0, SW, SH);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, SW, SH);
+
+  const items = [...state.items].sort((a, b) => a.z - b.z);
+  for (const it of items) drawItemTo(ctx, it, true);
+
+  drawFrames();
+  if (guides) drawGuides();
+  drawStrip();
+}
+
+function drawFrames() {
+  ctx.save();
+  ctx.lineWidth = 0.3;
+  for (const c of CELLS) {
+    const r = cellDispRect(c.col, c.row);
+    const merged = state.items.some(it => it.span === 2 && sheetCells(it).some(([cc, rr]) => cc === c.col && rr === c.row));
+    if (merged) continue;
+    const occ = occupantOf(c.col, c.row);
+    ctx.strokeStyle = occ ? 'rgba(0,0,0,.16)' : 'rgba(0,0,0,.26)';
+    ctx.strokeRect(r.x + 0.15, r.y + 0.15, r.w - 0.3, r.h - 0.3);
+    drawLabel(r, cellName(c.col, c.row) + (occ ? '' : ' · 空'), !!occ);
+  }
+  for (const it of state.items) {
+    if (it.span !== 2) continue;
+    const r = dispRect(it);
+    const cells = sheetCells(it).map(([c, rr]) => cellAt(c, rr)).filter(Boolean);
+    const sel = state.sel === it;
+    ctx.strokeStyle = sel ? 'rgba(255,180,0,.95)' : 'rgba(0,0,0,.22)';
+    ctx.lineWidth = sel ? 0.9 : 0.3;
+    ctx.strokeRect(r.x + 0.2, r.y + 0.2, r.w - 0.4, r.h - 0.4);
+    if (it.dir === 'v') {
+      drawLabel(r, `⚠ 纵向跨折缝 ${cells.map(x => x.id).join(' ⇵ ')}（折好是正反面）`, true, true);
+    } else {
+      const pgs = cells.map(x => x.page).sort((a, b) => a - b);
+      drawLabel(r, `第${pgs[0]}–${pgs[pgs.length - 1]}页 · ${cells.map(x => x.id).join('|')}`, true);
+    }
+  }
+  if (state.sel) {
+    const r = dispRect(state.sel);
+    ctx.strokeStyle = 'rgba(255,180,0,.95)';
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(r.x + 0.3, r.y + 0.3, r.w - 0.6, r.h - 0.6);
+  }
+  ctx.restore();
+}
+
+function drawLabel(r, text, occupied, warn) {
+  ctx.save();
+  const s = Math.min(1, r.w / PW, r.h / PH);
+  const fs = 3.3 * s, pad = 2.2 * s;
+  ctx.font = `700 ${fs}px sans-serif`;
+  const tw = ctx.measureText(text).width;
+  const h = fs * 1.55;
+  ctx.fillStyle = warn ? 'rgba(255,238,234,.94)' : (occupied ? 'rgba(255,255,255,.88)' : 'rgba(255,255,255,.72)');
+  ctx.fillRect(r.x + pad, r.y + pad, tw + fs * 0.9, h);
+  ctx.strokeStyle = 'rgba(0,0,0,.22)'; ctx.lineWidth = 0.2;
+  ctx.strokeRect(r.x + pad, r.y + pad, tw + fs * 0.9, h);
+  ctx.fillStyle = warn ? 'rgba(200,40,28,.95)' : (occupied ? 'rgba(20,20,22,.92)' : 'rgba(110,110,122,.95)');
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, r.x + pad + fs * 0.45, r.y + pad + h / 2);
+  ctx.restore();
+}
+
+function drawGuides() {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(0,0,0,.20)'; ctx.lineWidth = 0.22; ctx.setLineDash([1.6, 1.6]);
+  for (const x of [PW, 2 * PW, 3 * PW]) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, SH); ctx.stroke();
+  }
+  for (const [a, b] of [[0, PW], [3 * PW, SW]]) {
+    ctx.beginPath(); ctx.moveTo(a, PH); ctx.lineTo(b, PH); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(229,55,43,.85)'; ctx.lineWidth = 0.45; ctx.setLineDash([3, 1.4, 0.8, 1.4]);
+  ctx.beginPath(); ctx.moveTo(PW, PH); ctx.lineTo(3 * PW, PH); ctx.stroke();
+  ctx.restore();
+}
+
+/* 底部阅读顺序预览：把印纸按 8 页顺序拆出来 */
+let offSheet = null;
+function buildOffSheet(pxPerMm) {
+  const c = document.createElement('canvas');
+  c.width = Math.round(SW * pxPerMm); c.height = Math.round(SH * pxPerMm);
+  const g = c.getContext('2d');
+  g.setTransform(c.width / SW, 0, 0, c.height / SH, 0, 0);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, SW, SH);
+  for (const it of [...state.items].sort((a, b) => a.z - b.z)) drawItemTo(g, it, false);
+  return c;
+}
+
+function drawStrip() {
+  const strip = document.getElementById('strip');
+  const ppm = 1.5;
+  offSheet = buildOffSheet(ppm);
+  const pages = [...CELLS].sort((a, b) => a.page - b.page);
+  if (strip.dataset.built !== '1') {
+    strip.innerHTML = '';
+    for (const p of pages) {
+      const d = document.createElement('div');
+      d.className = 'pg';
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(PW * ppm); cv.height = Math.round(PH * ppm);
+      cv.dataset.page = p.page;
+      d.appendChild(cv);
+      d.appendChild(document.createTextNode(`第${p.page}页 ${TITLES[p.id]}`));
+      strip.appendChild(d);
+    }
+    strip.dataset.built = '1';
+  }
+  for (const d of strip.children) {
+    const cv = d.querySelector('canvas');
+    const p = pages.find(x => String(x.page) === cv.dataset.page);
+    const g = cv.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+    g.save();
+    g.translate(cv.width / 2, cv.height / 2);
+    g.rotate((p.row === 0 ? 180 : 0) * Math.PI / 180);
+    const k = offSheet.width / SW;
+    g.drawImage(offSheet, p.col * PW * k, p.row * PH * k, PW * k, PH * k,
+      -cv.width / 2, -cv.height / 2, cv.width, cv.height);
+    g.restore();
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  画布尺寸
+ * ------------------------------------------------------------------ */
+function fitCanvas() {
+  const pad = 30;
+  const aw = stage.clientWidth - pad, ah = stage.clientHeight - pad;
+  const s = Math.max(0.2, Math.min(aw / SW, ah / SH));
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = Math.round(SW * s), cssH = Math.round(SH * s);
+  board.style.width = cssW + 'px';
+  board.style.height = cssH + 'px';
+  board.width = Math.round(cssW * dpr);
+  board.height = Math.round(cssH * dpr);
+  view.scale = cssW / SW;
+  draw();
+}
+window.addEventListener('resize', () => { fitCanvas(); if (pv.open) renderPreview(); });
+// 缩略图条、属性面板高度变化后重新适配画布
+if (window.ResizeObserver) new ResizeObserver(() => fitCanvas()).observe(stage);
+
+/* ------------------------------------------------------------------ *
+ *  图片库
+ * ------------------------------------------------------------------ */
+async function addFiles(files) {
+  const added = [];
+  for (const f of files) {
+    if (!f.type || !f.type.startsWith('image/')) continue;
+    try {
+      let bmp;
+      try { bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }); }
+      catch (err) { bmp = await createImageBitmap(f); }
+      const img = { id: 'img' + (state.imgSeq++), name: f.name, url: URL.createObjectURL(f), bmp,
+                    w: bmp.width, h: bmp.height };
+      state.images.push(img);
+      added.push(img);
+    } catch (e) { toast('读不了这张图：' + f.name); }
+  }
+  renderTray();
+  if (added.length === 1) arm(added[0]);
+  return added;
+}
+
+function renderTray() {
+  const list = document.getElementById('list');
+  list.innerHTML = '';
+  for (const img of state.images) {
+    const d = document.createElement('div');
+    d.className = 'thumb' + (state.armed === img ? ' sel' : '');
+    d.draggable = true;
+    d.dataset.id = img.id;
+    const im = document.createElement('img'); im.src = img.url; im.draggable = false;
+    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = img.name;
+    const rm = document.createElement('div'); rm.className = 'rm'; rm.textContent = '×'; rm.title = '移出图片库';
+    rm.onclick = (e) => { e.stopPropagation(); removeImage(img); };
+    d.append(im, nm, rm);
+    d.onclick = () => arm(img);
+    d.ondragstart = (e) => {
+      e.dataTransfer.setData('text/zimg', img.id);
+      e.dataTransfer.effectAllowed = 'copy';
+      arm(img);
+    };
+    list.appendChild(d);
+  }
+}
+
+function removeImage(img) {
+  state.items = state.items.filter(it => { if (it.image === img) { if (state.sel === it) state.sel = null; return false; } return true; });
+  state.images = state.images.filter(x => x !== img);
+  if (state.armed === img) state.armed = null;
+  renderTray(); syncProps(); updateCount(); draw();
+}
+
+function arm(img) {
+  state.armed = img;
+  state.sel = null;
+  renderTray(); syncProps(); draw();
+}
+
+/* ------------------------------------------------------------------ *
+ *  放置 / 命中
+ * ------------------------------------------------------------------ */
+function occupantOf(col, row, except) {
+  return state.items.find(it => it !== except &&
+    sheetCells(it).some(([c, r]) => c === col && r === row)) || null;
+}
+
+function tryPlace(img, col, row, span, dir) {
+  span = span || 1; dir = dir || 'h';
+  if (span === 1) dir = 'h';
+  const it = { id: 'it' + (state.seq++), image: img, col, row, span, dir,
+               rot: 0, fit: 'cover', zoom: 1, panX: 0, panY: 0, z: ++state.z };
+  if (span === 2 && dir === 'v') it.col = flip(col, row);      // 纵向改用印纸列
+  if (span === 2 && dir === 'h') {
+    const anchor = resolvePair(col, row);
+    if (!anchor) return toast('这两页不是对开的一对（封面 / 封底不能跨页）');
+    it.col = anchor.col; it.row = anchor.row;
+  }
+  const cells = sheetCells(it);
+  for (const [c, r] of cells) {
+    if (!cellAt(c, r)) return toast(span === 2 && dir === 'h' ? '这个方向没格子了，换个位置' : '放不下');
+    if (occupantOf(c, r)) return toast('这块已经被占用了');
+  }
+  state.items.push(it);
+  state.armed = null;
+  state.sel = it;
+  renderTray(); syncProps(); updateCount(); draw();
+  return it;
+}
+
+function hitTest(mx, my) {
+  const items = [...state.items].sort((a, b) => b.z - a.z);
+  for (const it of items) {
+    const r = dispRect(it);
+    if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) return it;
+  }
+  return null;
+}
+function cellHit(mx, my) {                        // 返回阅读列
+  const c = Math.floor(mx / PW), r = Math.floor(my / PH);
+  if (c < 0 || c > 3 || r < 0 || r > 1) return null;
+  return { col: printView ? flip(c, r) : c, row: r };
+}
+
+board.addEventListener('pointerdown', (e) => {
+  const { mx, my } = toMm(e);
+  if (mx < 0 || my < 0 || mx > SW || my > SH) return;
+  const it = hitTest(mx, my);
+  if (it) {
+    select(it);
+    drag = { it, x0: mx, y0: my, panX: it.panX, panY: it.panY, moved: false };
+    board.setPointerCapture(e.pointerId);
+    board.style.cursor = 'grabbing';
+    return;
+  }
+  const cell = cellHit(mx, my);
+  if (!cell) return;
+  if (state.armed) { tryPlace(state.armed, cell.col, cell.row); return; }
+  select(null);
+});
+
+let drag = null;
+board.addEventListener('pointermove', (e) => {
+  const { mx, my } = toMm(e);
+  if (drag) {
+    const dx = mx - drag.x0, dy = my - drag.y0;
+    if (!drag.moved && Math.hypot(dx, dy) > 0.4) drag.moved = true;
+    const v = rotVec(dx, dy, -contentRot(drag.it));
+    drag.it.panX = drag.panX + v.x;
+    drag.it.panY = drag.panY + v.y;
+    draw();
+    return;
+  }
+  board.style.cursor = hitTest(mx, my) ? 'grab' : 'default';
+});
+board.addEventListener('pointerup', () => { drag = null; board.style.cursor = 'grab'; });
+board.addEventListener('pointercancel', () => { drag = null; });
+
+board.addEventListener('wheel', (e) => {
+  const { mx, my } = toMm(e);
+  const it = hitTest(mx, my) || state.sel;
+  if (!it) return;
+  e.preventDefault();
+  const k = Math.exp(-e.deltaY * 0.0015);
+  it.zoom = Math.min(6, Math.max(0.3, it.zoom * k));
+  if (state.sel === it) syncProps();
+  draw();
+}, { passive: false });
+
+function toMm(e) {
+  const r = board.getBoundingClientRect();
+  return { mx: (e.clientX - r.left) / view.scale, my: (e.clientY - r.top) / view.scale };
+}
+function rotVec(dx, dy, deg) {
+  const t = deg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+  return { x: dx * c - dy * s, y: dx * s + dy * c };
+}
+
+/* 拖放 */
+const dropZone = document.getElementById('drop');
+const fileInput = document.getElementById('file');
+dropZone.onclick = () => fileInput.click();
+fileInput.onchange = () => { addFiles([...fileInput.files]); fileInput.value = ''; };
+
+for (const el of [dropZone, stage]) {
+  el.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('hot'); });
+  el.addEventListener('dragleave', () => dropZone.classList.remove('hot'));
+  el.addEventListener('drop', async (e) => {
+    e.preventDefault(); dropZone.classList.remove('hot');
+    const id = e.dataTransfer.getData('text/zimg');
+    const cell = dropCell(e);
+    if (id) {
+      const img = state.images.find(x => x.id === id);
+      if (img && cell) tryPlace(img, cell.col, cell.row);
+      return;
+    }
+    const files = [...e.dataTransfer.files];
+    if (files.length) {
+      const added = await addFiles(files);
+      if (cell && added.length) tryPlace(added[0], cell.col, cell.row);
+    }
+  });
+}
+function dropCell(e) {
+  const r = board.getBoundingClientRect();
+  const mx = (e.clientX - r.left) / view.scale, my = (e.clientY - r.top) / view.scale;
+  if (mx < 0 || my < 0 || mx > SW || my > SH) return null;
+  return cellHit(mx, my);
+}
+
+/* ------------------------------------------------------------------ *
+ *  属性面板
+ * ------------------------------------------------------------------ */
+const el = (id) => document.getElementById(id);
+
+function select(it) {
+  state.sel = it;
+  if (it) state.armed = null;
+  renderTray(); syncProps(); draw();
+}
+
+function syncProps() {
+  const it = state.sel;
+  el('fields').hidden = !it;
+  el('hint').hidden = !!it;
+  for (const b of el('segSpan').children) b.classList.toggle('on', !!it && b.dataset.span == it.span);
+  for (const b of el('segDir').children) b.classList.toggle('on', !!it && b.dataset.dir === it.dir);
+  for (const b of el('segRot').children) b.classList.toggle('on', !!it && b.dataset.rot == it.rot);
+  for (const b of el('segFit').children) b.classList.toggle('on', !!it && b.dataset.fit === it.fit);
+  el('rowDir').style.display = (it && it.span === 2) ? '' : 'none';
+  el('segDir').querySelector('[data-dir=v]').disabled = !it || it.col < 0;
+  if (!it) { el('pagehint').textContent = ''; return; }
+  el('zoom').value = Math.round(it.zoom * 100);
+  el('zoomVal').textContent = Math.round(it.zoom * 100) + '%';
+  const cells = sheetCells(it).map(([c, r]) => cellAt(c, r)).filter(Boolean);
+  const pgs = cells.map(x => x.page);
+  let hint = `位置：${cells.map(x => TITLES[x.id]).join(' | ')}　（第 ${pgs.join('、')} 页）`;
+  if (it.span === 2 && it.dir === 'h') hint += '<br>横向两格 = 一张跨页，中间没有接缝';
+  if (it.span === 2 && it.dir === 'v') hint += '<br><span class="warn">纵向两格会跨折缝' + (it.col === 1 || it.col === 2 ? '和剪口' : '') + '，折好后是正反面两张</span>';
+  el('pagehint').innerHTML = hint;
+}
+
+/** 改占位/方向：dir 在「阅读列」和「印纸列」之间换算，然后做冲突检查 */
+function patchSel(patch) {
+  const it = state.sel; if (!it) return;
+  const t = { ...it, ...patch };
+  if (patch.dir && patch.dir !== it.dir) t.col = flip(it.col, it.row);
+  if (t.span === 1) t.dir = 'h';
+  if (t.span === 2 && t.dir === 'h') {
+    const anchor = resolvePair(t.col, t.row);
+    if (!anchor) return toast('这两页不是对开的一对（封面 / 封底不能跨页）');
+    t.col = anchor.col; t.row = anchor.row;
+  }
+  const bad = sheetCells(t).find(([c, r]) => !cellAt(c, r) || occupantOf(c, r, it));
+  if (bad) return toast(!cellAt(bad[0], bad[1])
+    ? (t.dir === 'v' ? '纵向要占上下两格' : '这个方向没格子了')
+    : '旁边那格已经被占用了');
+  Object.assign(it, { span: t.span, dir: t.dir, col: t.col, row: t.row });
+  syncProps(); updateCount(); draw();
+}
+el('segSpan').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b || !state.sel) return;
+  const want = Number(b.dataset.span);
+  if (want !== state.sel.span) patchSel({ span: want });
+};
+el('segDir').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b || !state.sel) return;
+  const want = b.dataset.dir;
+  if (want !== state.sel.dir) patchSel({ dir: want });
+};
+el('segRot').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b || !state.sel) return;
+  state.sel.rot = Number(b.dataset.rot); syncProps(); draw();
+};
+el('segFit').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b || !state.sel) return;
+  state.sel.fit = b.dataset.fit; syncProps(); draw();
+};
+el('zoom').oninput = () => {
+  if (!state.sel) return;
+  state.sel.zoom = Number(el('zoom').value) / 100;
+  el('zoomVal').textContent = el('zoom').value + '%';
+  draw();
+};
+el('btnCenter').onclick = () => { if (!state.sel) return; state.sel.panX = 0; state.sel.panY = 0; draw(); };
+el('btnUp').onclick = () => { if (!state.sel) return; state.sel.z = ++state.z; draw(); };
+el('btnDown').onclick = () => {
+  if (!state.sel) return;
+  const zs = [...state.items].sort((a, b) => a.z - b.z);
+  const i = zs.indexOf(state.sel);
+  if (i > 0) { const z0 = zs[i - 1].z; zs[i - 1].z = state.sel.z; state.sel.z = z0; draw(); }
+};
+el('btnDel').onclick = () => {
+  if (!state.sel) return;
+  state.items = state.items.filter(x => x !== state.sel);
+  state.sel = null; syncProps(); updateCount(); draw();
+};
+
+document.addEventListener('keydown', (e) => {
+  if (!el('log').hidden) {
+    if (e.key === 'Escape') { closeLog(); e.preventDefault(); }
+    return;                              // 表单里要能正常打字
+  }
+  if (pv.open) {
+    if (e.key === 'Escape') { closePreview(); e.preventDefault(); }
+    else if (e.key === 'ArrowRight' || e.key === 'PageDown') { pvGo(1); e.preventDefault(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { pvGo(-1); e.preventDefault(); }
+    else if (e.key === ' ') { toggleAuto(); e.preventDefault(); }
+    return;
+  }
+  if (e.key === 'p' || e.key === 'P') { openPreview(); e.preventDefault(); return; }
+  const it = state.sel; if (!it) return;
+  const step = e.shiftKey ? 5 : 1;
+  const v = rotVec(step, 0, -contentRot(it));
+  if (e.key === 'Delete' || e.key === 'Backspace') { el('btnDel').click(); e.preventDefault(); }
+  else if (e.key === 'ArrowLeft') { it.panX -= v.x; it.panY -= v.y; draw(); e.preventDefault(); }
+  else if (e.key === 'ArrowRight') { it.panX += v.x; it.panY += v.y; draw(); e.preventDefault(); }
+  else if (e.key === 'ArrowUp') { it.panX += rotVec(0, step, -contentRot(it)).x; it.panY += rotVec(0, step, -contentRot(it)).y; draw(); e.preventDefault(); }
+  else if (e.key === 'ArrowDown') { it.panX -= rotVec(0, step, -contentRot(it)).x; it.panY -= rotVec(0, step, -contentRot(it)).y; draw(); e.preventDefault(); }
+  else if (e.key === 'Escape') select(null);
+});
+
+/* ------------------------------------------------------------------ *
+ *  计数 / 提示
+ * ------------------------------------------------------------------ */
+function updateCount() {
+  const used = state.items.reduce((n, it) => n + sheetCells(it).length, 0);
+  const c = el('count');
+  c.textContent = `已占 ${used} / 8 格` + (used === 8 ? ' · 满了' : '');
+  c.classList.toggle('full', used === 8);
+}
+let toastTimer = null;
+function toast(msg) {
+  const t = el('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+el('tgguides').onchange = (e) => { guides = e.target.checked; draw(); };
+el('tgprint').onchange = (e) => { printView = e.target.checked; draw(); };
+el('tggray').onchange = (e) => {
+  gray = e.target.checked;
+  draw();
+  if (pv.open) renderPreview();
+  toast(gray ? '灰度模拟：预览 / 导出都是黑白' : '彩色');
+};
+
+/* ------------------------------------------------------------------ *
+ *  导出
+ * ------------------------------------------------------------------ */
+function makeExportCanvas(dpi, withGuides) {
+  const c = document.createElement('canvas');
+  c.width = Math.round(SW / 25.4 * dpi);
+  c.height = Math.round(SH / 25.4 * dpi);
+  const g = c.getContext('2d');
+  g.setTransform(c.width / SW, 0, 0, c.height / SH, 0, 0);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, SW, SH);
+  for (const it of [...state.items].sort((a, b) => a.z - b.z)) drawItemTo(g, it, false);
+  if (withGuides) {
+    const save = [printView, guides];
+    printView = true; guides = true;
+    const bak = ctx;
+    drawGuidesOn(g);
+    printView = save[0]; guides = save[1];
+  }
+  return c;
+}
+function drawGuidesOn(g) {
+  g.save();
+  g.strokeStyle = 'rgba(0,0,0,.25)'; g.lineWidth = 0.2; g.setLineDash([1.6, 1.6]);
+  for (const x of [PW, 2 * PW, 3 * PW]) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, SH); g.stroke(); }
+  for (const [a, b] of [[0, PW], [3 * PW, SW]]) { g.beginPath(); g.moveTo(a, PH); g.lineTo(b, PH); g.stroke(); }
+  g.strokeStyle = 'rgba(229,55,43,.85)'; g.lineWidth = 0.4; g.setLineDash([3, 1.2, 0.8, 1.2]);
+  g.beginPath(); g.moveTo(PW, PH); g.lineTo(3 * PW, PH); g.stroke();
+  g.restore();
+}
+
+function download(blobOrUrl, name) {
+  const a = document.createElement('a');
+  a.href = typeof blobOrUrl === 'string' ? blobOrUrl : URL.createObjectURL(blobOrUrl);
+  a.download = name;
+  a.click();
+  setTimeout(() => { if (typeof blobOrUrl !== 'string') URL.revokeObjectURL(a.href); }, 4000);
+}
+
+el('btnPng').onclick = () => {
+  try {
+    const c = makeExportCanvas(300, false);
+    c.toBlob((b) => download(b, 'sheet-297x210-300dpi.png'), 'image/png');
+    toast('已导出 PNG（300 dpi，297×210mm）');
+  } catch (e) { toast('画布被浏览器锁住了：请用 python3 -m http.server 打开本页再导出'); }
+};
+
+/** 把 canvas 的 JPEG 直接封成 PDF：页面 = A4 横向（MediaBox 精确 mm），打印不缩放 */
+function pdfFromJpeg(jpeg, wPx, hPx, wMm, hMm) {
+  const k = 72 / 25.4;                       // 1mm = 2.8346pt
+  const W = (wMm * k).toFixed(2), H = (hMm * k).toFixed(2);
+  const enc = new TextEncoder();
+  const chunks = [];
+  const offs = [];
+  let pos = 0;
+  const put = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; chunks.push(b); pos += b.length; };
+  const begin = (n) => { offs[n] = pos; put(n + ' 0 obj\n'); };
+
+  put('%PDF-1.4\n');
+  begin(1); put('<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >> >>\nendobj\n');
+  begin(2); put('<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+  begin(3); put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /TrimBox [0 0 ${W} ${H}]`
+    + ' /BleedBox [0 0 ' + W + ' ' + H + '] /Rotate 0'
+    + ' /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n');
+  begin(4); put(`<< /Type /XObject /Subtype /Image /Width ${wPx} /Height ${hPx}`
+    + ` /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate true /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`);
+  put(jpeg); put('\nendstream\nendobj\n');
+  const content = `q\n${W} 0 0 ${H} 0 0 cm\n/Im0 Do\nQ\n`;
+  begin(5); put(`<< /Length ${enc.encode(content).length} >>\nstream\n${content}endstream\nendobj\n`);
+
+  const xref = pos;
+  let x = 'xref\n0 6\n0000000000 65535 f \n';
+  for (let i = 1; i <= 5; i++) x += String(offs[i]).padStart(10, '0') + ' 00000 n \n';
+  x += `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  put(x);
+  return new Blob(chunks, { type: 'application/pdf' });
+}
+
+el('btnPdf').onclick = async () => {
+  try {
+    const c = makeExportCanvas(300, false);
+    const jpeg = await new Promise((res, rej) =>
+      c.toBlob((b) => (b ? res(b) : rej(new Error('canvas.toBlob 失败'))), 'image/jpeg', 0.95));
+    const blob = pdfFromJpeg(new Uint8Array(await jpeg.arrayBuffer()), c.width, c.height, SW, SH);
+    download(blob, 'zine-sheet-A4-landscape.pdf');
+    toast('已导出 zine-sheet-A4-landscape.pdf：A4 横向 297×210mm，打印时选「实际大小 / 100%」');
+  } catch (e) { toast('导出失败：' + (e.message || e) + '（file:// 打开时无法导出，请用 http 打开）'); }
+};
+
+/** 生成和 make.py 一致的 layout.json */
+function makeSpec() {
+  const items = [...state.items].sort((a, b) => a.z - b.z).map((it) => {
+    const cells = sheetCells(it).map(([c, r]) => cellId(c, r));
+    const base = { img: it.image.name, fit: it.fit, zoom: +it.zoom.toFixed(3),
+                   pan: [+it.panX.toFixed(2), +it.panY.toFixed(2)], rotate: it.rot };
+    if (it.span === 1) return { ...base, slots: [cells[0]] };
+    if (it.dir === 'h') {
+      const key = cells.join('|');
+      if (GROUPS[key]) return { ...base, group: GROUPS[key] };
+    }
+    const r = sheetRect(it);
+    return { ...base, rect: { x: +r.x.toFixed(2), y: 0, w: +r.w.toFixed(2), h: +r.h.toFixed(2) } };
+  });
+  return { dpi: 300, grayscale: gray, background: '#ffffff', sheets: [{ items }] };
+}
+
+el('btnJson').onclick = () => {
+  download(new Blob([JSON.stringify(makeSpec(), null, 2)], { type: 'application/json' }), 'layout.json');
+  toast('已导出 layout.json：图片按原文件名引用，放进同目录后跑 make.py 得到更高清的 PDF');
+};
+
+/* ------------------------------------------------------------------ *
+ *  日志：只属于这个 app（读同目录的 log.json；草稿存本机 localStorage）
+ * ------------------------------------------------------------------ */
+const LOG_FILE = './log.json';
+const LOG_DRAFT_KEY = 'zine.log.drafts';
+let logPublished = [];
+let logLoaded = false;
+
+function logDrafts() {
+  try { return JSON.parse(localStorage.getItem(LOG_DRAFT_KEY) || '[]'); }
+  catch (e) { return []; }
+}
+function setLogDrafts(list) {
+  try { localStorage.setItem(LOG_DRAFT_KEY, JSON.stringify(list)); } catch (e) { /* 隐私模式忽略 */ }
+}
+async function loadLogFile() {
+  if (logLoaded) return logPublished;
+  logLoaded = true;
+  try {
+    const r = await fetch(LOG_FILE, { cache: 'no-cache' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    logPublished = (j.entries || j || []).map(e => ({ ...e, draft: false }));
+  } catch (e) {
+    logPublished = [];                 // 本地没这个文件就只显示草稿
+  }
+  return logPublished;
+}
+function allLogEntries() {
+  return [...logDrafts().map(e => ({ ...e, draft: true })), ...logPublished]
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+}
+
+function renderLog() {
+  const body = el('logBody');
+  body.innerHTML = '';
+  const entries = allLogEntries();
+  if (!entries.length) {
+    const d = document.createElement('div');
+    d.className = 'log-empty';
+    d.textContent = '还没有条目。点「＋ 写一条」记一笔 —— 草稿存在这台设备上，导出 JSON 放进 log.json 才会同步。';
+    body.appendChild(d);
+    return;
+  }
+  for (const e of entries) {
+    const item = document.createElement('div');
+    item.className = 'log-entry' + (e.draft ? ' is-draft' : '');
+
+    const meta = document.createElement('div');
+    meta.className = 'log-meta';
+    const date = document.createElement('span');
+    date.className = 'log-date';
+    date.textContent = e.date || '—';
+    meta.appendChild(date);
+    if (e.tag) {
+      const tag = document.createElement('span');
+      tag.className = 'log-badge';
+      tag.textContent = e.tag;
+      meta.appendChild(tag);
+    }
+    if (e.draft) {
+      const b = document.createElement('span');
+      b.className = 'log-badge draft';
+      b.textContent = '草稿';
+      meta.appendChild(b);
+      const del = document.createElement('button');
+      del.className = 'log-del';
+      del.textContent = '删除';
+      del.onclick = () => { setLogDrafts(logDrafts().filter(x => x.id !== e.id)); renderLog(); };
+      meta.appendChild(del);
+    }
+    item.appendChild(meta);
+
+    if (e.title) {
+      const t = document.createElement('div');
+      t.className = 'log-title';
+      t.textContent = e.title;
+      item.appendChild(t);
+    }
+    if (e.text) {
+      const p = document.createElement('p');
+      p.className = 'log-text';
+      p.textContent = e.text;
+      item.appendChild(p);
+    }
+    body.appendChild(item);
+  }
+}
+
+function openLog() {
+  el('log').hidden = false;
+  renderLog();
+  loadLogFile().then(renderLog);
+}
+function closeLog() {
+  el('log').hidden = true;
+  el('logForm').classList.remove('on');
+}
+
+el('btnLog').onclick = openLog;
+el('logClose').onclick = closeLog;
+el('log').onclick = (e) => { if (e.target === el('log')) closeLog(); };
+el('logAdd').onclick = () => {
+  el('logForm').classList.add('on');
+  el('logDate').value = new Date().toISOString().slice(0, 10);
+  el('logTitle').value = '';
+  el('logText').value = '';
+  el('logText').focus();
+};
+el('logCancel').onclick = () => el('logForm').classList.remove('on');
+el('logSave').onclick = () => {
+  const date = el('logDate').value || new Date().toISOString().slice(0, 10);
+  const title = el('logTitle').value.trim();
+  const text = el('logText').value.trim();
+  if (!title && !text) return toast('至少写点东西');
+  setLogDrafts([...logDrafts(), { id: 'd' + Date.now(), date, title, text }]);
+  el('logForm').classList.remove('on');
+  renderLog();
+  toast('草稿已存到这台设备（左上角可以导出 JSON 同步进 log.json）');
+};
+
+function logDraftsJson() {
+  return JSON.stringify({ entries: logDrafts().map(({ id, ...rest }) => rest) }, null, 2);
+}
+el('logCopy').onclick = async () => {
+  if (!logDrafts().length) return toast('还没有草稿');
+  try {
+    await navigator.clipboard.writeText(logDraftsJson());
+    toast('已复制草稿：粘到 log.json 的 entries 数组里');
+  } catch (e) {
+    toast('复制失败（浏览器权限），改用「下载 JSON」');
+  }
+};
+el('logDownload').onclick = () => {
+  if (!logDrafts().length) return toast('还没有草稿');
+  download(new Blob([logDraftsJson()], { type: 'application/json' }), 'log.json');
+};
+
+/* ------------------------------------------------------------------ *
+ *  阅读预览：翻页 + 就地旋转纠偏
+ * ------------------------------------------------------------------ */
+const SPREADS = [[null, 'front-cover'], ['p1', 'p2'], ['p3', 'p4'], ['p5', 'p6'], ['back-cover', null]];
+const READ_PAGES = [...CELLS].sort((a, b) => a.page - b.page);
+const pv = { open: false, mode: 'spread', i: 0, timer: null };
+
+const pvViews = () => pv.mode === 'single'
+  ? READ_PAGES.map(c => [c])
+  : SPREADS.map(pair => pair.map(id => id && CELLS.find(c => c.id === id)));
+
+function openPreview(mode, index) {
+  if (mode) pv.mode = mode;
+  pv.open = true;
+  el('preview').hidden = false;
+  if (index !== undefined) pv.i = index;
+  syncPvBar(); renderPreview();
+}
+function closePreview() {
+  pv.open = false;
+  el('preview').hidden = true;
+  stopAuto();
+  fitCanvas();
+}
+function pvGo(delta) {
+  pv.i = Math.max(0, Math.min(pvViews().length - 1, pv.i + delta));
+  syncPvBar(); renderPreview();
+}
+function stopAuto() {
+  if (pv.timer) { clearInterval(pv.timer); pv.timer = null; }
+  el('pvAuto').textContent = '▶ 自动翻页';
+}
+function toggleAuto() {
+  if (pv.timer) return stopAuto();
+  el('pvAuto').textContent = '⏸ 停止';
+  pv.timer = setInterval(() => {
+    if (pv.i >= pvViews().length - 1) return stopAuto();
+    pvGo(1);
+  }, 2000);
+}
+
+function syncPvBar() {
+  const views = pvViews();
+  pv.i = Math.max(0, Math.min(pv.i, views.length - 1));
+  for (const b of el('pvMode').children) b.classList.toggle('on', b.dataset.mode === pv.mode);
+  const cells = views[pv.i].filter(Boolean);
+  const pgs = cells.map(c => c.page).sort((a, b) => a - b);
+  const label = pgs.length > 1 ? `第 ${pgs[0]}–${pgs[pgs.length - 1]} 页` : `第 ${pgs[0]} 页`;
+  el('pvPage').textContent = `${label}　${pv.i + 1} / ${views.length}`;
+  el('pvPrev').disabled = pv.i === 0;
+  el('pvNext').disabled = pv.i === views.length - 1;
+  const dots = el('pvDots');
+  dots.innerHTML = '';
+  views.forEach((_, i) => {
+    const d = document.createElement('span');
+    if (i === pv.i) d.className = 'on';
+    d.onclick = () => { pv.i = i; syncPvBar(); renderPreview(); };
+    dots.appendChild(d);
+  });
+}
+
+function renderPreview() {
+  if (!pv.open) return;
+  syncPvBar();
+  const cells = pvViews()[pv.i];
+  const box = el('pvStage').getBoundingClientRect();
+  const n = Math.max(1, cells.length);
+  const availH = Math.max(200, box.height - 30);
+  const availW = Math.max(200, box.width - 30);
+  const scale = Math.max(0.4, Math.min(availH / PH, availW / (n * PW + 12 * n + 20)));
+  const off = buildOffSheet(4);                 // 印纸视图，保证和打印一致
+  const k = off.width / SW;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const host = el('pvPages');
+  host.innerHTML = '';
+
+  for (const cell of cells) {
+    const card = document.createElement('div');
+    card.className = 'pv-card';
+    const cap = document.createElement('div');
+    cap.className = 'pv-cap';
+
+    if (!cell) {                                // 对开的空白半边
+      const blank = document.createElement('div');
+      blank.className = 'pv-wrap pv-blank';
+      blank.style.width = (PW * scale) + 'px';
+      blank.style.height = (PH * scale) + 'px';
+      blank.textContent = '空白';
+      cap.textContent = '—';
+      card.append(blank, cap);
+      host.appendChild(card);
+      continue;
+    }
+
+    const wrap = document.createElement('div');
+    wrap.className = 'pv-wrap';
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(PW * scale * dpr);
+    cv.height = Math.round(PH * scale * dpr);
+    cv.style.width = (PW * scale) + 'px';
+    cv.style.height = (PH * scale) + 'px';
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+    g.save();
+    g.translate(cv.width / 2, cv.height / 2);
+    g.rotate((cell.row === 0 ? 180 : 0) * Math.PI / 180);   // 上排翻正
+    g.drawImage(off, cell.col * PW * k, cell.row * PH * k, PW * k, PH * k,
+      -cv.width / 2, -cv.height / 2, cv.width, cv.height);
+    g.restore();
+
+    const rot = document.createElement('div');
+    rot.className = 'pv-rot';
+    for (const [d, t, h] of [[-90, '−90°', '逆时针转 90°'], [90, '+90°', '顺时针转 90°'], [180, '180°', '转 180°（上下颠倒就按这个）']]) {
+      const b = document.createElement('button');
+      b.textContent = t; b.title = h;
+      b.onclick = (ev) => { ev.stopPropagation(); rotatePage(cell, d); };
+      rot.appendChild(b);
+    }
+    wrap.append(cv, rot);
+    cap.textContent = `第${cell.page}页 · ${TITLES[cell.id]}`;
+    card.append(wrap, cap);
+    host.appendChild(card);
+  }
+}
+
+function rotatePage(cell, delta) {
+  const it = state.items.find(it => sheetCells(it).some(([c, r]) => c === cell.col && r === cell.row));
+  if (!it) return toast('这一页还没有图');
+  it.rot = ((it.rot + delta) % 360 + 360) % 360;
+  draw(); syncProps(); renderPreview();
+  toast(`第${cell.page}页 旋转 ${delta > 0 ? '+' : ''}${delta}°`);
+}
+
+el('btnPreview').onclick = () => openPreview();
+el('pvClose').onclick = closePreview;
+el('pvPrev').onclick = () => pvGo(-1);
+el('pvNext').onclick = () => pvGo(1);
+el('pvAuto').onclick = toggleAuto;
+el('pvMode').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  pv.mode = b.dataset.mode; pv.i = 0;
+  stopAuto(); syncPvBar(); renderPreview();
+};
+
+/* ------------------------------------------------------------------ *
+ *  测试钩子（headless 用）
+ * ------------------------------------------------------------------ */
+window.Zine = {
+  state, get printView() { return printView; },
+  setView(v) { printView = !!v; el('tgprint').checked = printView; draw(); },
+  setGray(v) { gray = !!v; el('tggray').checked = gray; draw(); if (pv.open) renderPreview(); },
+  async addImages(urls) {
+    const imgs = [];
+    for (const u of urls) {
+      const blob = await (await fetch(u)).blob();
+      let bmp;
+      try { bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
+      catch (err) { bmp = await createImageBitmap(blob); }
+      const img = { id: 'img' + (state.imgSeq++), name: u.split('/').pop(), url: u, bmp,
+                    w: bmp.width, h: bmp.height };
+      state.images.push(img); imgs.push(img);
+    }
+    renderTray(); updateCount(); draw();
+    return imgs.length;
+  },
+  place(name, cellNameOrCol, row, span, dir) {
+    const img = state.images.find(x => x.name === name) || state.images[state.images.length - 1];
+    let col = cellNameOrCol, rr = row;
+    if (typeof cellNameOrCol === 'string') {
+      const c = CELLS.find(x => x.id === cellNameOrCol);
+      col = flip(c.col, c.row); rr = c.row;      // 名字是印纸格 → 换成阅读列
+    }
+    return tryPlace(img, col, rr, span, dir);
+  },
+  select(it) { select(it); },
+  exportSpec() { return makeSpec(); },
+  dataUrl(dpi) { return makeExportCanvas(dpi || 300, false).toDataURL('image/png'); },
+  openLog: () => openLog(),
+  closeLog: () => closeLog(),
+  logState() {
+    return { open: !el('log').hidden, published: logPublished.length,
+             drafts: logDrafts(), bodyText: el('logBody').textContent.slice(0, 80) };
+  },
+  addLogDraft(date, title, text) {
+    setLogDrafts([...logDrafts(), { id: 'd' + Date.now(), date, title, text }]);
+    renderLog();
+  },
+  clearLogDrafts() { setLogDrafts([]); renderLog(); },
+  openPreview, closePreview, pvGo,
+  pvState() { return { open: pv.open, mode: pv.mode, i: pv.i, count: pvViews().length, auto: !!pv.timer }; },
+  rotatePage(id, delta) { rotatePage(CELLS.find(c => c.id === id), delta); },
+};
+
+/* ------------------------------------------------------------------ *
+ *  启动
+ * ------------------------------------------------------------------ */
+renderTray(); updateCount(); syncProps(); fitCanvas();
+
+if (location.protocol === 'file:') {
+  for (const id of ['btnPdf', 'btnPng']) { const b = el(id); b.disabled = true; b.title = 'file:// 下无法导出位图，请看提示'; }
+  toast('file:// 打开时浏览器会禁止导出 PNG/PDF。改成：python3 -m http.server 8000 → http://localhost:8000/editor.html');
+}
+</script>
+</body>
+</html>
