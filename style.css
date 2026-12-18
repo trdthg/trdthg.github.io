@@ -179,6 +179,11 @@ pre code.hljs {
     text-align: center;
 }
 
+/* 文章页标题开头的日期（见 pages/posts.js 的 withPostDate） */
+#content .post-date {
+    font-weight: bold;
+}
+
 /* Markdown 的图片横排（见 lib/render-md.js 的 renderFigures）：复用上面这套 .strip，
    只是每项还带图注，所以顶部对齐 —— 按图对齐，而不是按「图＋字」整块居中 */
 #content .md-strip {

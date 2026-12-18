@@ -630,6 +630,17 @@ function setupGiscus() {
 
 // —— 文章列表 / 文章正文 ——
 
+// 给正文节点加上日期：放在标题（第一个 h1）下面，正文没有标题时放最前面
+function withPostDate(entry, nodes) {
+    const frag = document.createDocumentFragment();
+    frag.append(nodes);
+    const date = html`<p class="post-date"><time datetime=${entry.date}>(${entry.date})</time></p>`;
+    const title = frag.querySelector('h1');
+    if (title) title.after(date);
+    else frag.prepend(date);
+    return frag;
+}
+
 let currentEntry = null; // render 时记住当前文章，after 里用
 
 async function renderPosts(route, { href }) {
@@ -641,7 +652,7 @@ async function renderPosts(route, { href }) {
         if (!currentEntry) return html`<p style="color:red;">文章未找到。</p>`;
         if (isHidden(currentEntry)) return renderHidden(currentEntry);   // 草稿：只露标题
         if (currentEntry.file) return html`<p>加载中…</p>`;   // 长文/旧文，after 里异步加载
-        return renderMD(currentEntry.post);                   // 内联短文，直接出节点
+        return withPostDate(currentEntry, renderMD(currentEntry.post));   // 内联短文，直接出节点
     }
 
     // 文章列表
@@ -679,7 +690,7 @@ function mountPosts({ content }) {
                 .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
                 .then(md => {
                     if (currentEntry !== entry) return;
-                    content.replaceChildren(renderMD(md));
+                    content.replaceChildren(withPostDate(entry, renderMD(md)));
                     if (window.hljs) hljs.highlightAll();
                 })
                 .catch(err => {
